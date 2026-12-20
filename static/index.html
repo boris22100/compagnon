@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Compagnon UniFi</title>
+  <style>
+    :root { color-scheme: dark; }
+    body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; margin: 0; padding: 2rem; }
+    main { max-width: 760px; margin: 0 auto; display: grid; gap: 1.5rem; }
+    section { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 1.25rem; }
+    h1, h2 { margin-top: 0; }
+    label { display: block; margin-top: 0.75rem; font-size: 0.9rem; color: #cbd5e1; }
+    input, select { width: 100%; box-sizing: border-box; margin-top: 0.25rem; padding: 0.5rem; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: #f8fafc; }
+    button { margin-top: 1rem; padding: 0.6rem 1rem; border: none; border-radius: 6px; background: #38bdf8; color: #0f172a; font-weight: 600; cursor: pointer; }
+    pre { background: #020617; padding: 1rem; border-radius: 6px; overflow-x: auto; font-size: 0.85rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Compagnon UniFi <small style="font-size:0.5em;color:#94a3b8;">(Rust • Lecture seule)</small></h1>
+
+    <section>
+      <h2>État du service & API UniFi</h2>
+      <button onclick="checkUnifi()">Tester la connexion UniFi</button>
+      <pre id="status">Chargement...</pre>
+    </section>
+
+    <section>
+      <h2>Entonnoir de dimensionnement (v0.1)</h2>
+      <form id="bp-form">
+        <label>Surface à couvrir (m²)
+          <input type="number" name="surface_m2" value="105" min="10" required />
+        </label>
+        <label>Cloisons principales
+          <select name="wall_material">
+            <option value="placo">Placo / bois</option>
+            <option value="brique" selected>Brique / plâtre</option>
+            <option value="beton">Béton armé / pierre épaisse</option>
+          </select>
+        </label>
+        <label>Nombre total d'équipements
+          <input type="number" name="clients_total" value="35" min="1" required />
+        </label>
+        <label>Dont équipements IoT
+          <input type="number" name="iot_devices" value="12" min="0" required />
+        </label>
+        <label>
+          <input type="checkbox" name="guest_wifi" checked style="width:auto;" /> Prévoir un réseau Invités
+        </label>
+        <button type="submit">Calculer le plan cible</button>
+      </form>
+      <pre id="plan" style="display:none;"></pre>
+    </section>
+  </main>
+
+  <script>
+    async function loadHealth() {
+      const r = await fetch('/api/health');
+      document.getElementById('status').textContent = JSON.stringify(await r.json(), null, 2);
+    }
+    async function checkUnifi() {
+      const r = await fetch('/api/unifi/test');
+      document.getElementById('status').textContent = JSON.stringify(await r.json(), null, 2);
+    }
+    document.getElementById('bp-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const payload = {
+        surface_m2: Number(fd.get('surface_m2')),
+        wall_material: fd.get('wall_material'),
+        clients_total: Number(fd.get('clients_total')),
+        iot_devices: Number(fd.get('iot_devices')),
+        guest_wifi: fd.get('guest_wifi') === 'on'
+      };
+      const r = await fetch('/api/blueprint', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const out = document.getElementById('plan');
+      out.style.display = 'block';
+      out.textContent = JSON.stringify(await r.json(), null, 2);
+      loadHealth();
+    });
+    loadHealth();
+  </script>
+</body>
+</html>

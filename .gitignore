@@ -1,0 +1,10 @@
+/target
+*.db
+*.db-shm
+*.db-wal
+.env
+.env.*
+!.env.example
+.DS_Store
+publish-github.sh
+setup-compagnon.sh

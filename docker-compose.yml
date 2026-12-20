@@ -1,0 +1,20 @@
+services:
+  compagnon:
+    build: .
+    image: unifi-compagnon:dev
+    container_name: unifi-compagnon
+    restart: unless-stopped
+    ports:
+      - "${BIND_IP:-127.0.0.1}:${PORT:-8080}:8080"
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - compagnon_data:/data
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  compagnon_data:
