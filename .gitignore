@@ -8,3 +8,4 @@
 .DS_Store
 publish-github.sh
 setup-compagnon.sh
+upgrade-v0.2.sh

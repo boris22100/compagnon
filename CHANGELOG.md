@@ -5,6 +5,17 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le ve
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-20
+
+### Added
+- Refactoring modulaire (`src/unifi.rs`, `src/audit.rs`, `src/blueprint.rs`, `src/db.rs`).
+- Collecte lecture seule sur l'API d'intégration UniFi v1 (`/info`, `/sites`, `/devices`, `/devices/{id}/statistics/latest`, `/networks`, `/wifi/broadcasts`, `/clients`).
+- Moteur d'audit « Plan cible vs Réalité » et règles expertes (équipements hors ligne, CPU/RAM, TX retries, surcharge SSID, sécurité Wi-Fi, isolation invités, segmentation IoT) avec score de santé 0-100 et chemins exacts UniFi.
+- Collecteur périodique en tâche de fond (`POLL_INTERVAL_SECS`, défaut 300 s) avec historique SQLite WAL et rétention glissante 30 jours.
+- Nouveaux endpoints : `GET /api/unifi/snapshot`, `GET /api/audit`, `GET /api/history`, `GET /api/blueprint/latest`.
+- Tableau de bord embarqué avec bouton « Ré-auditer (Vérifier mes changements) », vue inventaire et historique.
+- Publication automatique de l'image Docker vérifiée par Trivy sur GHCR (`ghcr.io/boris22100/compagnon`).
+
 ## [0.1.0] - 2026-12-20
 
 ### Added

@@ -6,63 +6,240 @@
   <title>Compagnon UniFi</title>
   <style>
     :root { color-scheme: dark; }
-    body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; margin: 0; padding: 2rem; }
-    main { max-width: 760px; margin: 0 auto; display: grid; gap: 1.5rem; }
-    section { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 1.25rem; }
-    h1, h2 { margin-top: 0; }
-    label { display: block; margin-top: 0.75rem; font-size: 0.9rem; color: #cbd5e1; }
-    input, select { width: 100%; box-sizing: border-box; margin-top: 0.25rem; padding: 0.5rem; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: #f8fafc; }
-    button { margin-top: 1rem; padding: 0.6rem 1rem; border: none; border-radius: 6px; background: #38bdf8; color: #0f172a; font-weight: 600; cursor: pointer; }
-    pre { background: #020617; padding: 1rem; border-radius: 6px; overflow-x: auto; font-size: 0.85rem; }
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, -apple-system, sans-serif; background: #0b1120; color: #e2e8f0; margin: 0; padding: 1.5rem; }
+    main { max-width: 1020px; margin: 0 auto; display: grid; gap: 1.25rem; }
+    header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 1rem; }
+    h1 { margin: 0; font-size: 1.6rem; }
+    h2 { margin: 0 0 0.75rem 0; font-size: 1.15rem; }
+    .sub { font-size: 0.85rem; color: #94a3b8; }
+    section { background: #111c32; border: 1px solid #24324d; border-radius: 12px; padding: 1.25rem; }
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 0.75rem; margin-bottom: 1rem; }
+    .kpi { background: #0b1324; border: 1px solid #1e293b; border-radius: 10px; padding: 0.85rem; }
+    .kpi .label { font-size: 0.78rem; color: #94a3b8; }
+    .kpi .val { font-size: 1.45rem; font-weight: 700; margin-top: 0.2rem; }
+    .score-good { color: #4ade80; }
+    .score-warn { color: #fbbf24; }
+    .score-bad { color: #f87171; }
+    button { padding: 0.6rem 1rem; border: none; border-radius: 8px; background: #38bdf8; color: #082f49; font-weight: 600; cursor: pointer; }
+    button:hover { background: #7dd3fc; }
+    button.secondary { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; }
+    .findings { display: grid; gap: 0.65rem; }
+    .finding { background: #0b1324; border-left: 4px solid #64748b; border-radius: 8px; padding: 0.8rem 1rem; }
+    .finding.critical { border-left-color: #ef4444; }
+    .finding.warning { border-left-color: #f59e0b; }
+    .finding.info { border-left-color: #38bdf8; }
+    .finding.ok { border-left-color: #22c55e; }
+    .finding-head { display: flex; justify-content: space-between; gap: 0.5rem; font-weight: 600; }
+    .badge { font-size: 0.72rem; text-transform: uppercase; padding: 0.15rem 0.45rem; border-radius: 999px; background: #1e293b; color: #cbd5e1; }
+    .path { font-family: ui-monospace, monospace; font-size: 0.78rem; color: #7dd3fc; margin-top: 0.4rem; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1.25rem; }
+    label { display: block; margin-top: 0.65rem; font-size: 0.88rem; color: #cbd5e1; }
+    input, select { width: 100%; margin-top: 0.25rem; padding: 0.5rem; border-radius: 6px; border: 1px solid #334155; background: #0b1324; color: #f8fafc; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+    th, td { text-align: left; padding: 0.45rem 0.5rem; border-bottom: 1px solid #1e293b; }
+    th { color: #94a3b8; font-weight: 600; }
+    pre { background: #020617; padding: 0.85rem; border-radius: 8px; overflow-x: auto; font-size: 0.8rem; max-height: 320px; }
   </style>
 </head>
 <body>
   <main>
-    <h1>Compagnon UniFi <small style="font-size:0.5em;color:#94a3b8;">(Rust • Lecture seule)</small></h1>
+    <header>
+      <div>
+        <h1>Compagnon UniFi <span class="sub" id="meta">(Rust • Lecture seule)</span></h1>
+      </div>
+      <div style="display:flex; gap:0.5rem;">
+        <button onclick="runAudit()">Ré-auditer (Vérifier mes changements)</button>
+        <button class="secondary" onclick="toggleRaw()">JSON brut</button>
+      </div>
+    </header>
 
     <section>
-      <h2>État du service & API UniFi</h2>
-      <button onclick="checkUnifi()">Tester la connexion UniFi</button>
-      <pre id="status">Chargement...</pre>
+      <h2>Audit en direct — Plan cible vs Réalité</h2>
+      <div class="kpis" id="kpis">
+        <div class="kpi"><div class="label">Score de santé</div><div class="val" id="kpi-score">--</div></div>
+        <div class="kpi"><div class="label">Équipements (AP)</div><div class="val" id="kpi-dev">--</div></div>
+        <div class="kpi"><div class="label">Clients actifs</div><div class="val" id="kpi-cli">--</div></div>
+        <div class="kpi"><div class="label">Réseaux / VLANs</div><div class="val" id="kpi-net">--</div></div>
+        <div class="kpi"><div class="label">SSID actifs</div><div class="val" id="kpi-wifi">--</div></div>
+      </div>
+      <div class="findings" id="findings">
+        <div class="sub">Lancement de l'audit en lecture seule...</div>
+      </div>
+      <pre id="raw-json" style="display:none; margin-top:1rem;"></pre>
     </section>
 
     <section>
-      <h2>Entonnoir de dimensionnement (v0.1)</h2>
-      <form id="bp-form">
-        <label>Surface à couvrir (m²)
-          <input type="number" name="surface_m2" value="105" min="10" required />
-        </label>
-        <label>Cloisons principales
-          <select name="wall_material">
-            <option value="placo">Placo / bois</option>
-            <option value="brique" selected>Brique / plâtre</option>
-            <option value="beton">Béton armé / pierre épaisse</option>
-          </select>
-        </label>
-        <label>Nombre total d'équipements
-          <input type="number" name="clients_total" value="35" min="1" required />
-        </label>
-        <label>Dont équipements IoT
-          <input type="number" name="iot_devices" value="12" min="0" required />
-        </label>
-        <label>
-          <input type="checkbox" name="guest_wifi" checked style="width:auto;" /> Prévoir un réseau Invités
-        </label>
-        <button type="submit">Calculer le plan cible</button>
-      </form>
-      <pre id="plan" style="display:none;"></pre>
+      <h2>Inventaire UniFi (lecture seule)</h2>
+      <div class="grid-2">
+        <div>
+          <div class="sub" style="margin-bottom:0.4rem;">Équipements adoptés</div>
+          <table>
+            <thead><tr><th>Nom</th><th>Modèle</th><th>État</th><th>CPU / RAM</th></tr></thead>
+            <tbody id="tbl-devices"><tr><td colspan="4" class="sub">--</td></tr></tbody>
+          </table>
+        </div>
+        <div>
+          <div class="sub" style="margin-bottom:0.4rem;">SSID Wi-Fi & Réseaux</div>
+          <table>
+            <thead><tr><th>SSID</th><th>Sécurité</th><th>Bandes</th><th>Isolation</th></tr></thead>
+            <tbody id="tbl-wifi"><tr><td colspan="4" class="sub">--</td></tr></tbody>
+          </table>
+        </div>
+      </div>
     </section>
+
+    <div class="grid-2">
+      <section>
+        <h2>Plan cible (Entonnoir)</h2>
+        <form id="bp-form">
+          <label>Surface à couvrir (m²)
+            <input type="number" name="surface_m2" id="f-surface" value="105" min="10" required />
+          </label>
+          <label>Cloisons principales
+            <select name="wall_material" id="f-wall">
+              <option value="placo">Placo / bois</option>
+              <option value="brique" selected>Brique / plâtre</option>
+              <option value="beton">Béton armé / pierre épaisse</option>
+            </select>
+          </label>
+          <label>Nombre total d'équipements
+            <input type="number" name="clients_total" id="f-clients" value="35" min="1" required />
+          </label>
+          <label>Dont équipements IoT
+            <input type="number" name="iot_devices" id="f-iot" value="12" min="0" required />
+          </label>
+          <label>
+            <input type="checkbox" name="guest_wifi" id="f-guest" checked style="width:auto;" /> Prévoir un réseau Invités
+          </label>
+          <button type="submit" style="margin-top:0.85rem;">Enregistrer & Recalculer</button>
+        </form>
+        <pre id="plan" style="display:none; margin-top:0.75rem;"></pre>
+      </section>
+
+      <section>
+        <h2>Historique des audits (SQLite WAL)</h2>
+        <table>
+          <thead><tr><th>Date (UTC)</th><th>Score</th><th>AP</th><th>Clients</th><th>Alertes</th></tr></thead>
+          <tbody id="tbl-history"><tr><td colspan="5" class="sub">Aucun snapshot</td></tr></tbody>
+        </table>
+      </section>
+    </div>
   </main>
 
   <script>
+    let lastRaw = null;
+
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+
+    function toggleRaw() {
+      const el = document.getElementById('raw-json');
+      el.style.display = el.style.display === 'none' ? 'block' : 'none';
+      if (lastRaw) el.textContent = JSON.stringify(lastRaw, null, 2);
+    }
+
     async function loadHealth() {
       const r = await fetch('/api/health');
-      document.getElementById('status').textContent = JSON.stringify(await r.json(), null, 2);
+      const h = await r.json();
+      document.getElementById('meta').textContent =
+        `(v${h.version} • Lecture seule • ${h.saved_snapshots} snapshots)`;
     }
-    async function checkUnifi() {
-      const r = await fetch('/api/unifi/test');
-      document.getElementById('status').textContent = JSON.stringify(await r.json(), null, 2);
+
+    async function loadLatestBlueprint() {
+      const r = await fetch('/api/blueprint/latest');
+      const data = await r.json();
+      if (data.found) {
+        document.getElementById('f-surface').value = data.input.surface_m2;
+        document.getElementById('f-wall').value = data.input.wall_material;
+        document.getElementById('f-clients').value = data.input.clients_total;
+        document.getElementById('f-iot').value = data.input.iot_devices;
+        document.getElementById('f-guest').checked = data.input.guest_wifi;
+        const out = document.getElementById('plan');
+        out.style.display = 'block';
+        out.textContent = JSON.stringify(data.plan, null, 2);
+      }
     }
+
+    async function loadHistory() {
+      const r = await fetch('/api/history');
+      const data = await r.json();
+      const tb = document.getElementById('tbl-history');
+      if (!data.history || data.history.length === 0) {
+        tb.innerHTML = '<tr><td colspan="5" class="sub">Aucun snapshot enregistré</td></tr>';
+        return;
+      }
+      tb.innerHTML = data.history.slice(0, 10).map(h => `
+        <tr>
+          <td>${esc(h.created_at)}</td>
+          <td><strong>${h.health_score}/100</strong></td>
+          <td>${h.aps_count}</td>
+          <td>${h.clients_count}</td>
+          <td>${h.critical_count} crit / ${h.warning_count} warn</td>
+        </tr>`).join('');
+    }
+
+    async function runAudit() {
+      const fBox = document.getElementById('findings');
+      fBox.innerHTML = '<div class="sub">Interrogation du contrôleur UniFi en cours...</div>';
+      const r = await fetch('/api/audit');
+      const data = await r.json();
+      lastRaw = data;
+      if (document.getElementById('raw-json').style.display !== 'none') {
+        document.getElementById('raw-json').textContent = JSON.stringify(data, null, 2);
+      }
+
+      if (!r.ok) {
+        fBox.innerHTML = `<div class="finding critical">${esc(data.error || 'Erreur API')}</div>`;
+        return;
+      }
+
+      const a = data.audit;
+      const s = data.snapshot;
+      const scoreEl = document.getElementById('kpi-score');
+      scoreEl.textContent = `${a.health_score}/100`;
+      scoreEl.className = 'val ' + (a.health_score >= 85 ? 'score-good' : a.health_score >= 60 ? 'score-warn' : 'score-bad');
+
+      document.getElementById('kpi-dev').textContent = `${a.summary.devices_total} (${a.summary.aps_count} AP)`;
+      document.getElementById('kpi-cli').textContent = a.summary.clients_count;
+      document.getElementById('kpi-net').textContent = a.summary.networks_count;
+      document.getElementById('kpi-wifi').textContent = a.summary.wifi_enabled_count;
+
+      fBox.innerHTML = a.findings.map(f => `
+        <div class="finding ${esc(f.severity)}">
+          <div class="finding-head">
+            <span>${esc(f.title)}</span>
+            <span class="badge">${esc(f.category)} • ${esc(f.severity)}</span>
+          </div>
+          <div class="sub" style="margin-top:0.3rem;">${esc(f.detail)}</div>
+          <div class="path">UniFi : ${esc(f.unifi_path)}</div>
+        </div>`).join('');
+
+      document.getElementById('tbl-devices').innerHTML = s.devices.length
+        ? s.devices.map(d => `
+            <tr>
+              <td>${esc(d.name)}${d.is_ap ? ' <span class="badge">AP</span>' : ''}</td>
+              <td>${esc(d.model)}</td>
+              <td>${esc(d.state)}</td>
+              <td>${d.cpu_pct != null ? d.cpu_pct.toFixed(0)+'%' : '-'} / ${d.memory_pct != null ? d.memory_pct.toFixed(0)+'%' : '-'}</td>
+            </tr>`).join('')
+        : '<tr><td colspan="4" class="sub">Aucun équipement remonté</td></tr>';
+
+      document.getElementById('tbl-wifi').innerHTML = s.wifis.length
+        ? s.wifis.map(w => `
+            <tr>
+              <td>${esc(w.name)}${w.enabled ? '' : ' <span class="badge">off</span>'}</td>
+              <td>${esc(w.security_type)}</td>
+              <td>${esc((w.frequencies_ghz || []).join(', ') || '-')}</td>
+              <td>${w.client_isolation === true ? 'Oui' : w.client_isolation === false ? 'Non' : '-'}</td>
+            </tr>`).join('')
+        : '<tr><td colspan="4" class="sub">Aucun SSID remonté (API v1)</td></tr>';
+
+      loadHealth();
+      loadHistory();
+    }
+
     document.getElementById('bp-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
@@ -81,9 +258,13 @@
       const out = document.getElementById('plan');
       out.style.display = 'block';
       out.textContent = JSON.stringify(await r.json(), null, 2);
-      loadHealth();
+      runAudit();
     });
+
     loadHealth();
+    loadLatestBlueprint();
+    loadHistory();
+    runAudit();
   </script>
 </body>
 </html>
