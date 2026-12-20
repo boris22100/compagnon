@@ -77,9 +77,58 @@ jobs:
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
             docker tag unifi-compagnon:ci "${IMAGE}:${GITHUB_REF_NAME}"
             docker push "${IMAGE}:${GITHUB_REF_NAME}"
+            if [[ "${GITHUB_REF_NAME}" != *-* ]]; then
+              docker tag unifi-compagnon:ci "${IMAGE}:latest"
+              docker push "${IMAGE}:latest"
+            fi
           else
             docker tag unifi-compagnon:ci "${IMAGE}:latest"
             docker tag unifi-compagnon:ci "${IMAGE}:sha-${SHORT_SHA}"
             docker push "${IMAGE}:latest"
             docker push "${IMAGE}:sha-${SHORT_SHA}"
+          fi
+
+  release:
+    name: Publish GitHub Release
+    runs-on: ubuntu-latest
+    needs: docker
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Extract notes from CHANGELOG.md
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          VER="${TAG#v}"
+          awk -v ver="## [${VER}]" '
+            index($0, ver) == 1 { found=1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' CHANGELOG.md > release_notes.md
+          if [ ! -s release_notes.md ]; then
+            echo "Release ${TAG}" > release_notes.md
+          fi
+          {
+            echo ""
+            echo "### Image Docker (GHCR)"
+            echo "~~~bash"
+            echo "docker pull ghcr.io/boris22100/compagnon:${TAG}"
+            echo "~~~"
+          } >> release_notes.md
+
+      - name: Create or update GitHub Release (latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          LATEST_FLAG="--latest"
+          if [[ "${TAG}" == *-* ]]; then
+            LATEST_FLAG="--prerelease"
+          fi
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release edit "${TAG}" --title "${TAG}" --notes-file release_notes.md ${LATEST_FLAG}
+          else
+            gh release create "${TAG}" --title "${TAG}" --notes-file release_notes.md ${LATEST_FLAG}
           fi
