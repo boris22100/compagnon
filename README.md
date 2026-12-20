@@ -9,25 +9,29 @@ Service web auto-hébergé en **Rust** et **Docker** conçu comme compagnon **le
 
 ## Fonctionnalités
 
-- **Entonnoir de dimensionnement (v2) & Checklist vérifiable :** calcule un plan cible (nombre d'AP selon surface, étages et cloisons, plan d'adressage VLAN/CIDR, matrice firewall inter-VLAN, stratégie SSID et notes radio) et vérifie automatiquement chaque point face à l'état réel de ton contrôleur.
-- **Audit « Plan cible vs Réalité » :** score de santé (0–100) et règles expertes avec le chemin exact du réglage dans l'interface UniFi (équipements hors ligne, CPU/RAM, *TX retries*, surcharge SSID, Wi-Fi ouvert ou masqué, isolation invités, segmentation IoT, BSS Transition).
-- **Télémétrie radio profonde (Classic API optionnelle) :** avec un compte local UniFi *View Only*, analyse les largeurs de bande (20/40/80 MHz), les canaux orthogonaux (`1/6/11`), les puissances TX en `Auto`, l'occupation canal, les clients faibles (`< -75 dBm`) et les interférences des AP voisins.
-- **Apprentissage continu & Avant / Après :** collecte périodique dans SQLite (mode WAL, rétention 30 jours), calcul de *baselines* glissantes (**EWMA** + détection d'anomalies **Z-score** sur 7 jours), profil horaire de charge et marqueurs automatiques **Avant / Après** à chaque modification de configuration détectée.
+- **Entonnoir de dimensionnement (v2) & Checklist auto-vérifiée :** calcule un plan cible (nombre d'AP, plan d'adressage VLAN/CIDR, matrice firewall inter-VLAN, stratégie SSID, notes radio) et contrôle automatiquement sa conformité contre le contrôleur.
+- **Audit « Plan cible vs Réalité » & multi-sites :** score de santé (0–100), règles expertes avec le chemin exact du réglage dans UniFi et sélecteur de site intégré.
+- **Télémétrie radio profonde & WebSocket temps réel (Classic API optionnelle) :** analyse les canaux (`1/6/11`), largeurs (`20/40/80 MHz`), puissances TX, occupation canal, clients faibles (`< -75 dBm`), interférences voisins, et écoute `wss://.../events` pour détecter **radars DFS**, **roaming ping-pong** et **boucles de déconnexion IoT**.
+- **Apprentissage continu & Avant / Après :** historique SQLite WAL (30 jours), *baselines* **EWMA / Z-score** sur 7 jours, profil horaire, courbes SVG embarquées et détection automatique des changements de configuration avec calcul d'impact Avant / Après.
+- **Alerting proactif :** notifications **Discord**, **ntfy**, **Gotify** et **Webhook JSON** avec filtre de sévérité et *cooldown* anti-spam.
+- **Observabilité & Exports :** métriques **Prometheus** (`/metrics`, sans requête supplémentaire vers UniFi) et export complet de l'audit en **Markdown** ou **JSON**.
 
-## Architecture
+## Essayer en 10 secondes (Mode Démo sans routeur)
 
-- **Conteneur unique minimaliste :** binaire Rust (`axum`, `tokio`, `reqwest`/`rustls`, `rusqlite` embarqué) intégrant directement l'interface web et les graphiques SVG (zéro dépendance externe).
-- **Durcissement par défaut :** exécution non-root (`uid 10001`), `cap_drop: [ALL]`, `no-new-privileges:true`, image `debian:bookworm-slim` vérifiée par Trivy avant publication sur GHCR.
+~~~bash
+docker run --rm -p 127.0.0.1:8080:8080 -e UNIFI_MOCK=true ghcr.io/boris22100/compagnon:latest
+~~~
 
-## Installation rapide (Docker Compose)
+Ouvre `http://127.0.0.1:8080` pour explorer les 2 sites de démonstration, la télémétrie radio, la checklist et les événements temps réel.
 
-### 1. Créer une clé API locale UniFi
+## Installation avec Docker Compose
 
-Dans UniFi Network : **Settings -> Control Plane -> Integrations -> Create API Key**.
+### 1. Générer les accès lecture seule sur UniFi
 
-*(Optionnel)* Pour activer l'audit radio approfondi (canaux, largeur de bande, puissance TX, signal clients, AP voisins), crée un compte local dédié avec le rôle **View Only** dans **Admins & Users** et renseigne `UNIFI_CLASSIC_USER` / `UNIFI_CLASSIC_PASSWORD`.
+- **API v1 (obligatoire) :** *Settings -> Control Plane -> Integrations -> Create API Key*.
+- **Classic API + WebSocket (optionnel) :** crée un compte local dédié avec le rôle **View Only** dans *Admins & Users* et renseigne `UNIFI_CLASSIC_USER` / `UNIFI_CLASSIC_PASSWORD`.
 
-### 2. Démarrer le service
+### 2. Lancer le conteneur
 
 ~~~bash
 git clone https://github.com/boris22100/compagnon.git
@@ -37,8 +41,6 @@ cp .env.example .env
 docker compose pull
 docker compose up -d
 ~~~
-
-Interface web : `http://127.0.0.1:8080` (ou `http://<BIND_IP>:<PORT>` selon `.env`).
 
 ### Mettre à jour
 
@@ -54,28 +56,43 @@ docker compose pull && docker compose up -d
 | `BIND_IP` | `127.0.0.1` | IP locale d'écoute exposée par Docker Compose |
 | `PORT` | `8080` | Port HTTP exposé |
 | `DB_PATH` | `/data/compagnon.db` | Chemin de la base SQLite (mode WAL) |
+| `UNIFI_MOCK` | `false` | Active le mode démo simulé sans matériel UniFi |
 | `UNIFI_URL` | *(vide)* | URL du contrôleur UniFi (ex. `https://192.168.1.1`) |
 | `UNIFI_API_KEY` | *(vide)* | Clé d'API d'intégration UniFi (`X-API-KEY`) |
-| `UNIFI_SITE_ID` | *(1er site)* | ID ou `internalReference` du site cible (optionnel) |
+| `UNIFI_SITE_ID` | *(1er site)* | ID ou `internalReference` du site par défaut |
 | `UNIFI_INSECURE_TLS` | `true` | Accepte le certificat auto-signé local du contrôleur |
-| `UNIFI_CLASSIC_USER` | *(vide)* | Utilisateur local UniFi *View Only* (télémétrie radio optionnelle) |
+| `UNIFI_CLASSIC_USER` | *(vide)* | Compte local UniFi *View Only* (radio profonde + WebSocket) |
 | `UNIFI_CLASSIC_PASSWORD` | *(vide)* | Mot de passe du compte local *View Only* |
 | `UNIFI_CLASSIC_SITE` | *(auto)* | Slug du site Classic API (ex. `default`) |
-| `POLL_INTERVAL_SECS` | `300` | Intervalle de collecte automatique en secondes (min. `30`) |
+| `POLL_INTERVAL_SECS` | `300` | Intervalle de collecte périodique en secondes (min. `30`) |
+| `ALERT_MIN_SEVERITY` | `warning` | Sévérité minimale des alertes (`info`, `warning`, `critical`) |
+| `ALERT_COOLDOWN_SECS` | `1800` | Délai anti-spam entre deux alertes identiques (secondes) |
+| `NOTIFY_DISCORD_URL` | *(vide)* | URL de webhook Discord |
+| `NOTIFY_NTFY_URL` | *(vide)* | URL de topic ntfy (ex. `https://ntfy.sh/mon-topic`) |
+| `NOTIFY_NTFY_TOKEN` | *(vide)* | Jeton Bearer optionnel pour ntfy |
+| `NOTIFY_GOTIFY_URL` | *(vide)* | URL de base Gotify (ex. `https://gotify.example.tld`) |
+| `NOTIFY_GOTIFY_TOKEN` | *(vide)* | Token d'application Gotify |
+| `NOTIFY_WEBHOOK_URL` | *(vide)* | URL de webhook JSON générique |
+| `NOTIFY_INSECURE_TLS` | `false` | Autorise un certificat auto-signé sur les webhooks locaux |
 | `RUST_LOG` | `compagnon=info` | Niveau de logs (`info`, `debug`, `warn`) |
 
-## Endpoints API
+## Endpoints HTTP
 
 | Méthode & Route | Rôle |
 |---|---|
-| `GET /` | Tableau de bord web embarqué |
-| `GET /api/health` | État du service, version, modules actifs et compteurs SQLite |
+| `GET /` | Interface web multi-onglets embarquée |
+| `GET /metrics` | Métriques Prometheus / OpenMetrics (lecture depuis SQLite + WS) |
+| `GET /api/health` | État du service, WebSocket, canaux d'alertes et compteurs |
+| `GET /api/sites` | Liste des sites UniFi disponibles |
 | `GET /api/unifi/test` | Test de connectivité lecture seule sur `/v1/sites` |
-| `GET /api/unifi/snapshot` | Inventaire consolidé (v1 + télémétrie radio Classic) |
-| `GET /api/audit` | Audit complet, checklist vérifiée et enregistrement d'un snapshot |
-| `GET /api/analytics` | Baselines EWMA/Z-score 7j, anomalies, profil horaire et deltas Avant/Après |
-| `GET /api/history` | 30 derniers snapshots d'audit enregistrés |
-| `POST /api/blueprint` | Calcul et sauvegarde du plan cible v2 |
+| `GET /api/unifi/snapshot` | Inventaire consolidé (`?site=...` optionnel) |
+| `GET /api/audit` | Audit complet et checklist vérifiée (`?site=...` optionnel) |
+| `GET /api/analytics` | Baselines EWMA/Z-score 7j, anomalies et Avant/Après (`?site=...`) |
+| `GET /api/events` | Événements temps réel WebSocket et statut de connexion (`?site=...`) |
+| `GET /api/export` | Téléchargement du rapport (`?format=md` ou `?format=json`, `?site=...`) |
+| `POST /api/notify/test` | Envoie une notification de test sur les canaux configurés |
+| `GET /api/history` | 30 derniers snapshots SQLite (`?site=...`) |
+| `POST /api/blueprint` | Calcul et persistance du plan cible v2 |
 | `GET /api/blueprint/latest` | Dernier plan cible enregistré |
 
 ## Licence

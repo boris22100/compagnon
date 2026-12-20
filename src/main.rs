@@ -2,26 +2,38 @@ mod analytics;
 mod audit;
 mod blueprint;
 mod db;
+mod export;
+mod metrics;
+mod notify;
 mod unifi;
+mod ws;
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::{
-    extract::State,
+    extract::{Query, State},
+    http::header::{CONTENT_DISPOSITION, CONTENT_TYPE},
     http::StatusCode,
-    response::Html,
+    response::{Html, IntoResponse},
     routing::{get, post},
     Json, Router,
 };
+use serde::Deserialize;
 use serde_json::{json, Value};
+use tokio::sync::Mutex;
 use tracing::{info, warn};
 
 use crate::analytics::compute_analytics;
 use crate::audit::run_audit;
 use crate::blueprint::{compute_blueprint, BlueprintInput, BlueprintPlan};
 use crate::db::Db;
+use crate::export::render_markdown_report;
+use crate::metrics::render_prometheus;
+use crate::notify::Notifier;
 use crate::unifi::{SiteSnapshot, UnifiClient};
+use crate::ws::{spawn_ws_listener, WsStatus};
 
 const INDEX_HTML: &str = include_str!("../static/index.html");
 
@@ -29,7 +41,20 @@ const INDEX_HTML: &str = include_str!("../static/index.html");
 struct AppState {
     db: Db,
     unifi: UnifiClient,
+    notifier: Notifier,
+    ws_status: Arc<Mutex<WsStatus>>,
     poll_interval_secs: u64,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct SiteQuery {
+    site: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct ExportQuery {
+    format: Option<String>,
+    site: Option<String>,
 }
 
 fn can_track_config_changes(snapshot: &SiteSnapshot) -> bool {
@@ -42,6 +67,29 @@ fn can_track_config_changes(snapshot: &SiteSnapshot) -> bool {
 
 #[tokio::main]
 async fn main() {
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+
+    // Mode HEALTHCHECK intégré au binaire (aucun curl/wget requis dans Docker)
+    if std::env::args().any(|a| a == "--healthcheck") {
+        let port: u16 = std::env::var("PORT")
+            .ok()
+            .and_then(|p| p.parse().ok())
+            .unwrap_or(8080);
+        let url = format!("http://127.0.0.1:{}/api/health", port);
+        let ok = match reqwest::Client::builder()
+            .timeout(Duration::from_secs(3))
+            .build()
+        {
+            Ok(client) => client
+                .get(&url)
+                .send()
+                .await
+                .is_ok_and(|r| r.status().is_success()),
+            Err(_) => false,
+        };
+        std::process::exit(if ok { 0 } else { 1 });
+    }
+
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -52,6 +100,8 @@ async fn main() {
     let db_path = std::env::var("DB_PATH").unwrap_or_else(|_| "/data/compagnon.db".to_string());
     let db = Db::open(&db_path);
     let unifi = UnifiClient::from_env();
+    let notifier = Notifier::from_env();
+    let ws_status = Arc::new(Mutex::new(WsStatus::default()));
 
     let poll_interval_secs: u64 = std::env::var("POLL_INTERVAL_SECS")
         .ok()
@@ -60,38 +110,106 @@ async fn main() {
         .unwrap_or(300);
 
     let state = AppState {
-        db,
-        unifi,
+        db: db.clone(),
+        unifi: unifi.clone(),
+        notifier: notifier.clone(),
+        ws_status: ws_status.clone(),
         poll_interval_secs,
     };
 
+    // 1. Flux WebSocket UniFi temps réel (si Classic API ou UNIFI_MOCK=true)
+    spawn_ws_listener(unifi, db, notifier, ws_status);
+
+    // 2. Collecteur périodique + déclenchement d'alertes
     if state.unifi.is_configured() {
         let bg_state = state.clone();
         tokio::spawn(async move {
             info!(
-                "Collecteur UniFi lecture seule activé (intervalle: {}s, classic_radio={})",
+                "Collecteur UniFi activé (intervalle: {}s, mock={}, classic_radio={}, alertes={})",
                 bg_state.poll_interval_secs,
-                bg_state.unifi.is_classic_configured()
+                bg_state.unifi.is_mock(),
+                bg_state.unifi.is_classic_configured(),
+                bg_state.notifier.is_enabled()
             );
-            tokio::time::sleep(Duration::from_secs(10)).await;
+            tokio::time::sleep(Duration::from_secs(5)).await;
             let mut ticker =
                 tokio::time::interval(Duration::from_secs(bg_state.poll_interval_secs));
             loop {
                 ticker.tick().await;
-                match bg_state.unifi.fetch_snapshot().await {
+                match bg_state.unifi.fetch_snapshot(None).await {
                     Ok(snapshot) => {
                         let bp = bg_state.db.latest_blueprint();
                         let report = run_audit(&snapshot, bp.as_ref());
                         bg_state
                             .db
                             .save_audit_snapshot(&report, can_track_config_changes(&snapshot));
+
+                        // Alertes proactives sur constats critiques/warning
+                        for f in &report.findings {
+                            if f.severity == "critical" || f.severity == "warning" {
+                                let key = format!("finding:{}:{}", report.site_name, f.id);
+                                bg_state
+                                    .notifier
+                                    .send(
+                                        &key,
+                                        &report.site_name,
+                                        &f.severity,
+                                        &f.title,
+                                        &format!("{} (UniFi : {})", f.detail, f.unifi_path),
+                                        false,
+                                    )
+                                    .await;
+                            }
+                        }
+
+                        // Alertes proactives sur anomalies Z-score et dégradations Avant/Après
+                        let hist = bg_state
+                            .db
+                            .snapshots_last_days_asc(7, Some(&report.site_name));
+                        let changes = bg_state
+                            .db
+                            .recent_config_changes(5, Some(&report.site_name));
+                        let ana = compute_analytics(&hist, &changes);
+                        for an in &ana.anomalies {
+                            let key = format!("anomaly:{}:{}", report.site_name, an.metric);
+                            bg_state
+                                .notifier
+                                .send(
+                                    &key,
+                                    &report.site_name,
+                                    &an.severity,
+                                    &format!("Anomalie statistique : {}", an.metric),
+                                    &an.message,
+                                    false,
+                                )
+                                .await;
+                        }
+                        for ch in &ana.change_impacts {
+                            if ch.verdict == "degraded" {
+                                let key = format!("change-degraded:{}", ch.id);
+                                bg_state
+                                    .notifier
+                                    .send(
+                                        &key,
+                                        &report.site_name,
+                                        "warning",
+                                        "Dégradation détectée après changement UniFi",
+                                        &format!(
+                                            "{} — score avant {} / après {:?}",
+                                            ch.change_summary, ch.score_before, ch.score_after
+                                        ),
+                                        false,
+                                    )
+                                    .await;
+                            }
+                        }
+
                         info!(
-                            "Snapshot enregistré : site='{}' score={} devices={} clients={} classic={}",
+                            "Snapshot enregistré : site='{}' score={} devices={} clients={}",
                             report.site_name,
                             report.health_score,
                             report.summary.devices_total,
-                            report.summary.clients_count,
-                            snapshot.classic.connected
+                            report.summary.clients_count
                         );
                     }
                     Err(err) => warn!("Échec collecte périodique UniFi : {}", err),
@@ -100,14 +218,20 @@ async fn main() {
         });
     }
 
+    let is_mock = state.unifi.is_mock();
     let app = Router::new()
         .route("/", get(index))
+        .route("/metrics", get(prometheus_metrics))
         .route("/api/health", get(health))
+        .route("/api/sites", get(list_sites))
         .route("/api/unifi/test", get(test_unifi))
         .route("/api/unifi/snapshot", get(unifi_snapshot))
         .route("/api/audit", get(live_audit))
         .route("/api/history", get(audit_history))
         .route("/api/analytics", get(get_analytics))
+        .route("/api/events", get(list_events))
+        .route("/api/export", get(export_report))
+        .route("/api/notify/test", post(test_notify))
         .route("/api/blueprint", post(create_blueprint))
         .route("/api/blueprint/latest", get(latest_blueprint))
         .with_state(state);
@@ -119,8 +243,9 @@ async fn main() {
 
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     info!(
-        "Compagnon UniFi v{} (lecture seule) démarré sur http://{}",
+        "Compagnon UniFi v{} (lecture seule, mock={}) démarré sur http://{}",
         env!("CARGO_PKG_VERSION"),
+        is_mock,
         addr
     );
 
@@ -136,21 +261,56 @@ async fn index() -> Html<&'static str> {
     Html(INDEX_HTML)
 }
 
+async fn prometheus_metrics(State(state): State<AppState>) -> impl IntoResponse {
+    let ws = state.ws_status.lock().await.clone();
+    let body = render_prometheus(&state.db, &ws);
+    (
+        StatusCode::OK,
+        [(CONTENT_TYPE, "text/plain; version=0.0.4; charset=utf-8")],
+        body,
+    )
+}
+
 async fn health(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
+    let ws = state.ws_status.lock().await.clone();
     (
         StatusCode::OK,
         Json(json!({
             "status": "ok",
             "version": env!("CARGO_PKG_VERSION"),
-            "mode": "read-only",
+            "mode": if state.unifi.is_mock() { "mock-read-only" } else { "read-only" },
+            "mock_mode": state.unifi.is_mock(),
             "unifi_configured": state.unifi.is_configured(),
             "classic_radio_configured": state.unifi.is_classic_configured(),
+            "websocket": ws,
+            "notifications": state.notifier.channels(),
             "poll_interval_secs": state.poll_interval_secs,
             "saved_blueprints": state.db.count_blueprints(),
             "saved_snapshots": state.db.count_snapshots(),
-            "detected_config_changes": state.db.count_config_changes()
+            "detected_config_changes": state.db.count_config_changes(),
+            "realtime_events": state.db.count_events(None)
         })),
     )
+}
+
+async fn list_sites(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
+    if !state.unifi.is_configured() {
+        return (
+            StatusCode::OK,
+            Json(json!({ "configured": false, "mock": false, "sites": [] })),
+        );
+    }
+    match state.unifi.list_sites().await {
+        Ok(sites) => (
+            StatusCode::OK,
+            Json(json!({
+                "configured": true,
+                "mock": state.unifi.is_mock(),
+                "sites": sites
+            })),
+        ),
+        Err(err) => (StatusCode::BAD_GATEWAY, Json(json!({ "error": err }))),
+    }
 }
 
 async fn test_unifi(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
@@ -159,7 +319,7 @@ async fn test_unifi(State(state): State<AppState>) -> (StatusCode, Json<Value>) 
             StatusCode::OK,
             Json(json!({
                 "configured": false,
-                "message": "Mode hors-ligne : définis UNIFI_URL et UNIFI_API_KEY dans .env."
+                "message": "Mode hors-ligne : définis UNIFI_URL et UNIFI_API_KEY (ou UNIFI_MOCK=true)."
             })),
         );
     }
@@ -170,6 +330,7 @@ async fn test_unifi(State(state): State<AppState>) -> (StatusCode, Json<Value>) 
             Json(json!({
                 "configured": true,
                 "connected": true,
+                "mock": state.unifi.is_mock(),
                 "http_status": status,
                 "data": body
             })),
@@ -194,7 +355,10 @@ async fn test_unifi(State(state): State<AppState>) -> (StatusCode, Json<Value>) 
     }
 }
 
-async fn unifi_snapshot(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
+async fn unifi_snapshot(
+    State(state): State<AppState>,
+    Query(q): Query<SiteQuery>,
+) -> (StatusCode, Json<Value>) {
     if !state.unifi.is_configured() {
         return (
             StatusCode::BAD_REQUEST,
@@ -202,21 +366,26 @@ async fn unifi_snapshot(State(state): State<AppState>) -> (StatusCode, Json<Valu
         );
     }
 
-    match state.unifi.fetch_snapshot().await {
+    match state.unifi.fetch_snapshot(q.site.as_deref()).await {
         Ok(snapshot) => (StatusCode::OK, Json(json!(snapshot))),
         Err(err) => (StatusCode::BAD_GATEWAY, Json(json!({ "error": err }))),
     }
 }
 
-async fn live_audit(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
+async fn live_audit(
+    State(state): State<AppState>,
+    Query(q): Query<SiteQuery>,
+) -> (StatusCode, Json<Value>) {
     if !state.unifi.is_configured() {
         return (
             StatusCode::BAD_REQUEST,
-            Json(json!({ "error": "Configure UNIFI_URL et UNIFI_API_KEY pour lancer un audit." })),
+            Json(
+                json!({ "error": "Configure UNIFI_URL + UNIFI_API_KEY (ou UNIFI_MOCK=true) pour lancer un audit." }),
+            ),
         );
     }
 
-    match state.unifi.fetch_snapshot().await {
+    match state.unifi.fetch_snapshot(q.site.as_deref()).await {
         Ok(snapshot) => {
             let bp = state.db.latest_blueprint();
             let report = run_audit(&snapshot, bp.as_ref());
@@ -235,16 +404,158 @@ async fn live_audit(State(state): State<AppState>) -> (StatusCode, Json<Value>) 
     }
 }
 
-async fn audit_history(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
-    let history = state.db.recent_history(30);
+async fn audit_history(
+    State(state): State<AppState>,
+    Query(q): Query<SiteQuery>,
+) -> (StatusCode, Json<Value>) {
+    let site_filter = q.site.as_deref().filter(|s| !s.trim().is_empty());
+    let history = state.db.recent_history(30, site_filter);
     (StatusCode::OK, Json(json!({ "history": history })))
 }
 
-async fn get_analytics(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
-    let snapshots = state.db.snapshots_last_days_asc(7);
-    let changes = state.db.recent_config_changes(10);
+async fn get_analytics(
+    State(state): State<AppState>,
+    Query(q): Query<SiteQuery>,
+) -> (StatusCode, Json<Value>) {
+    let site_filter = q.site.as_deref().filter(|s| !s.trim().is_empty());
+    let snapshots = state.db.snapshots_last_days_asc(7, site_filter);
+    let changes = state.db.recent_config_changes(10, site_filter);
     let report = compute_analytics(&snapshots, &changes);
     (StatusCode::OK, Json(json!(report)))
+}
+
+async fn list_events(
+    State(state): State<AppState>,
+    Query(q): Query<SiteQuery>,
+) -> (StatusCode, Json<Value>) {
+    let site_filter = q.site.as_deref().filter(|s| !s.trim().is_empty());
+    let ws = state.ws_status.lock().await.clone();
+    let events = state.db.recent_events(40, site_filter);
+    (
+        StatusCode::OK,
+        Json(json!({
+            "websocket": ws,
+            "events": events
+        })),
+    )
+}
+
+async fn export_report(
+    State(state): State<AppState>,
+    Query(q): Query<ExportQuery>,
+) -> impl IntoResponse {
+    if !state.unifi.is_configured() {
+        return (
+            StatusCode::BAD_REQUEST,
+            [
+                (CONTENT_TYPE, "application/json; charset=utf-8".to_string()),
+                (CONTENT_DISPOSITION, "inline".to_string()),
+            ],
+            json!({ "error": "UniFi non configuré" }).to_string(),
+        );
+    }
+
+    let snapshot = match state.unifi.fetch_snapshot(q.site.as_deref()).await {
+        Ok(s) => s,
+        Err(err) => {
+            return (
+                StatusCode::BAD_GATEWAY,
+                [
+                    (CONTENT_TYPE, "application/json; charset=utf-8".to_string()),
+                    (CONTENT_DISPOSITION, "inline".to_string()),
+                ],
+                json!({ "error": err }).to_string(),
+            );
+        }
+    };
+
+    let bp = state.db.latest_blueprint();
+    let audit = run_audit(&snapshot, bp.as_ref());
+    let hist = state.db.snapshots_last_days_asc(7, Some(&audit.site_name));
+    let changes = state.db.recent_config_changes(10, Some(&audit.site_name));
+    let analytics = compute_analytics(&hist, &changes);
+    let events = state.db.recent_events(25, Some(&audit.site_name));
+
+    let slug: String = audit
+        .site_name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+
+    let fmt = q.format.as_deref().unwrap_or("md");
+    if fmt.eq_ignore_ascii_case("json") {
+        let body = serde_json::to_string_pretty(&json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            "audit": audit,
+            "blueprint": bp,
+            "analytics": analytics,
+            "events": events
+        }))
+        .unwrap_or_else(|_| "{}".to_string());
+        return (
+            StatusCode::OK,
+            [
+                (CONTENT_TYPE, "application/json; charset=utf-8".to_string()),
+                (
+                    CONTENT_DISPOSITION,
+                    format!("attachment; filename=\"compagnon-audit-{}.json\"", slug),
+                ),
+            ],
+            body,
+        );
+    }
+
+    let md = render_markdown_report(&audit, bp.as_ref(), &analytics, &events);
+    (
+        StatusCode::OK,
+        [
+            (CONTENT_TYPE, "text/markdown; charset=utf-8".to_string()),
+            (
+                CONTENT_DISPOSITION,
+                format!("attachment; filename=\"compagnon-audit-{}.md\"", slug),
+            ),
+        ],
+        md,
+    )
+}
+
+async fn test_notify(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
+    if !state.notifier.is_enabled() {
+        return (
+            StatusCode::OK,
+            Json(json!({
+                "enabled": false,
+                "message": "Aucun canal d'alerte configuré. Définis NOTIFY_DISCORD_URL, NOTIFY_NTFY_URL, NOTIFY_GOTIFY_URL+TOKEN ou NOTIFY_WEBHOOK_URL dans .env."
+            })),
+        );
+    }
+
+    let res = state
+        .notifier
+        .send(
+            "manual-test",
+            "Test",
+            "info",
+            "Notification de test",
+            "Compagnon UniFi (lecture seule) est bien connecté à ton canal d'alertes.",
+            true,
+        )
+        .await;
+
+    (
+        StatusCode::OK,
+        Json(json!({
+            "enabled": true,
+            "delivered": res.delivered,
+            "errors": res.errors
+        })),
+    )
 }
 
 async fn create_blueprint(

@@ -7,120 +7,188 @@
   <style>
     :root { color-scheme: dark; }
     * { box-sizing: border-box; }
-    body { font-family: system-ui, -apple-system, sans-serif; background: #0b1120; color: #e2e8f0; margin: 0; padding: 1.5rem; }
-    main { max-width: 1120px; margin: 0 auto; display: grid; gap: 1.25rem; }
-    header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 1rem; }
-    h1 { margin: 0; font-size: 1.55rem; }
-    h2 { margin: 0 0 0.75rem 0; font-size: 1.1rem; display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
-    .sub { font-size: 0.84rem; color: #94a3b8; }
-    section { background: #111c32; border: 1px solid #24324d; border-radius: 12px; padding: 1.25rem; }
-    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 0.75rem; margin-bottom: 1rem; }
-    .kpi { background: #0b1324; border: 1px solid #1e293b; border-radius: 10px; padding: 0.85rem; }
-    .kpi .label { font-size: 0.76rem; color: #94a3b8; }
-    .kpi .val { font-size: 1.38rem; font-weight: 700; margin-top: 0.2rem; }
+    body { font-family: system-ui, -apple-system, sans-serif; background: #0b1120; color: #e2e8f0; margin: 0; padding: 1.25rem; }
+    main { max-width: 1140px; margin: 0 auto; display: grid; gap: 1rem; }
+    header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem; }
+    h1 { margin: 0; font-size: 1.5rem; display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+    h2 { margin: 0 0 0.75rem 0; font-size: 1.08rem; display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+    .sub { font-size: 0.83rem; color: #94a3b8; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 0.45rem; align-items: center; }
+    .tabs { display: flex; flex-wrap: wrap; gap: 0.4rem; border-bottom: 1px solid #24324d; padding-bottom: 0.65rem; }
+    .tab-btn { padding: 0.5rem 0.9rem; border-radius: 8px; border: 1px solid #24324d; background: #111c32; color: #cbd5e1; font-weight: 600; cursor: pointer; }
+    .tab-btn.active { background: #38bdf8; color: #082f49; border-color: #38bdf8; }
+    .tab-panel { display: none; gap: 1.1rem; }
+    .tab-panel.active { display: grid; }
+    section { background: #111c32; border: 1px solid #24324d; border-radius: 12px; padding: 1.15rem; }
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 0.7rem; margin-bottom: 0.9rem; }
+    .kpi { background: #0b1324; border: 1px solid #1e293b; border-radius: 10px; padding: 0.8rem; }
+    .kpi .label { font-size: 0.75rem; color: #94a3b8; }
+    .kpi .val { font-size: 1.35rem; font-weight: 700; margin-top: 0.2rem; }
     .score-good { color: #4ade80; }
     .score-warn { color: #fbbf24; }
     .score-bad { color: #f87171; }
-    button { padding: 0.6rem 1rem; border: none; border-radius: 8px; background: #38bdf8; color: #082f49; font-weight: 600; cursor: pointer; }
-    button:hover { background: #7dd3fc; }
-    button.secondary { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; }
-    .findings, .checklist { display: grid; gap: 0.6rem; }
-    .finding { background: #0b1324; border-left: 4px solid #64748b; border-radius: 8px; padding: 0.75rem 1rem; }
+    button, .btn-link { padding: 0.52rem 0.85rem; border: none; border-radius: 8px; background: #38bdf8; color: #082f49; font-weight: 600; cursor: pointer; font-size: 0.84rem; text-decoration: none; display: inline-flex; align-items: center; }
+    button:hover, .btn-link:hover { background: #7dd3fc; }
+    button.secondary, .btn-link.secondary { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; }
+    select.site-sel { padding: 0.48rem 0.7rem; border-radius: 8px; border: 1px solid #334155; background: #111c32; color: #f8fafc; font-size: 0.84rem; }
+    .findings, .checklist { display: grid; gap: 0.55rem; }
+    .finding { background: #0b1324; border-left: 4px solid #64748b; border-radius: 8px; padding: 0.72rem 0.95rem; }
     .finding.critical, .finding.fail, .finding.degraded { border-left-color: #ef4444; }
     .finding.warning, .finding.anomaly { border-left-color: #f59e0b; }
     .finding.info, .finding.manual, .finding.collecting { border-left-color: #38bdf8; }
     .finding.ok, .finding.pass, .finding.improved { border-left-color: #22c55e; }
-    .finding-head { display: flex; justify-content: space-between; gap: 0.5rem; font-weight: 600; align-items: center; }
-    .badge { font-size: 0.7rem; text-transform: uppercase; padding: 0.15rem 0.5rem; border-radius: 999px; background: #1e293b; color: #cbd5e1; white-space: nowrap; }
+    .finding-head { display: flex; justify-content: space-between; gap: 0.5rem; font-weight: 600; align-items: center; flex-wrap: wrap; }
+    .badge { font-size: 0.69rem; text-transform: uppercase; padding: 0.14rem 0.48rem; border-radius: 999px; background: #1e293b; color: #cbd5e1; white-space: nowrap; }
     .badge.pass, .badge.improved { background: #14532d; color: #86efac; }
-    .badge.fail, .badge.degraded, .badge.anomaly { background: #7f1d1d; color: #fca5a5; }
-    .badge.manual, .badge.collecting { background: #0c4a6e; color: #7dd3fc; }
-    .path { font-family: ui-monospace, monospace; font-size: 0.76rem; color: #7dd3fc; margin-top: 0.35rem; }
-    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1.25rem; }
+    .badge.fail, .badge.degraded, .badge.anomaly, .badge.critical { background: #7f1d1d; color: #fca5a5; }
+    .badge.manual, .badge.collecting, .badge.mock { background: #0c4a6e; color: #7dd3fc; }
+    .path { font-family: ui-monospace, monospace; font-size: 0.75rem; color: #7dd3fc; margin-top: 0.3rem; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1rem; }
     .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.65rem; }
     label { display: block; font-size: 0.84rem; color: #cbd5e1; }
     input, select { width: 100%; margin-top: 0.25rem; padding: 0.45rem; border-radius: 6px; border: 1px solid #334155; background: #0b1324; color: #f8fafc; }
     .checks { display: flex; flex-wrap: wrap; gap: 1rem; margin-top: 0.75rem; }
     .checks label { display: flex; align-items: center; gap: 0.4rem; }
     .checks input { width: auto; margin: 0; }
-    table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.83rem; }
     th, td { text-align: left; padding: 0.45rem 0.5rem; border-bottom: 1px solid #1e293b; }
     th { color: #94a3b8; font-weight: 600; }
-    .progress-bar { height: 8px; background: #1e293b; border-radius: 999px; overflow: hidden; margin-bottom: 0.85rem; }
+    .progress-bar { height: 8px; background: #1e293b; border-radius: 999px; overflow: hidden; margin-bottom: 0.8rem; }
     .progress-fill { height: 100%; background: linear-gradient(90deg, #38bdf8, #22c55e); transition: width 0.3s ease; }
     .spark-wrap { background: #0b1324; border: 1px solid #1e293b; border-radius: 10px; padding: 0.75rem; }
     svg.spark { width: 100%; height: 80px; display: block; }
-    pre { background: #020617; padding: 0.85rem; border-radius: 8px; overflow-x: auto; font-size: 0.78rem; max-height: 300px; }
-    ul.compact { margin: 0.4rem 0 0 1.1rem; padding: 0; font-size: 0.84rem; color: #cbd5e1; }
-    ul.compact li { margin-bottom: 0.25rem; }
+    pre { background: #020617; padding: 0.85rem; border-radius: 8px; overflow-x: auto; font-size: 0.77rem; max-height: 320px; }
+    .toast { padding: 0.6rem 0.9rem; border-radius: 8px; background: #0c4a6e; color: #e0f2fe; font-size: 0.84rem; display: none; }
+    ul.compact { margin: 0.4rem 0 0 1.1rem; padding: 0; font-size: 0.83rem; color: #cbd5e1; }
   </style>
 </head>
 <body>
   <main>
     <header>
       <div>
-        <h1>Compagnon UniFi <span class="sub" id="meta">(Rust • Lecture seule)</span></h1>
+        <h1>Compagnon UniFi <span id="mock-badge"></span></h1>
+        <div class="sub" id="meta">Chargement...</div>
       </div>
-      <div style="display:flex; gap:0.5rem;">
-        <button onclick="refreshAll()">Ré-auditer (Vérifier mes changements)</button>
-        <button class="secondary" onclick="toggleRaw()">JSON brut</button>
+      <div class="toolbar">
+        <select id="site-select" class="site-sel" onchange="onSiteChange()" title="Sélectionner un site UniFi"></select>
+        <button onclick="refreshAll()">Ré-auditer</button>
+        <a id="btn-exp-md" class="btn-link secondary" href="/api/export?format=md">Export MD</a>
+        <a id="btn-exp-json" class="btn-link secondary" href="/api/export?format=json">Export JSON</a>
+        <button class="secondary" onclick="testNotify()">Tester alertes</button>
+        <a class="btn-link secondary" href="/metrics" target="_blank">/metrics</a>
+        <button class="secondary" onclick="toggleRaw()">JSON</button>
       </div>
     </header>
 
-    <section>
-      <h2>Audit en direct — Plan cible vs Réalité <span class="sub" id="unifi-ver"></span></h2>
-      <div class="kpis">
-        <div class="kpi"><div class="label">Score de santé</div><div class="val" id="kpi-score">--</div></div>
-        <div class="kpi"><div class="label">Équipements (AP)</div><div class="val" id="kpi-dev">--</div></div>
-        <div class="kpi"><div class="label">Clients actifs</div><div class="val" id="kpi-cli">--</div></div>
-        <div class="kpi"><div class="label">Réseaux / SSID</div><div class="val" id="kpi-net">--</div></div>
-        <div class="kpi"><div class="label">TX Retries max</div><div class="val" id="kpi-retries">--</div></div>
-        <div class="kpi"><div class="label">Signal moyen</div><div class="val" id="kpi-signal">--</div></div>
-      </div>
-      <div class="findings" id="findings">
-        <div class="sub">Interrogation du contrôleur UniFi en cours...</div>
-      </div>
-      <pre id="raw-json" style="display:none; margin-top:1rem;"></pre>
-    </section>
+    <div id="toast" class="toast"></div>
 
-    <section>
-      <h2>Checklist d'installation & conformité <span class="sub" id="chk-summary">--</span></h2>
-      <div class="progress-bar"><div class="progress-fill" id="chk-bar" style="width:0%;"></div></div>
-      <div class="checklist" id="checklist">
-        <div class="sub">Enregistre ton plan cible ci-dessous pour activer la checklist vérifiable.</div>
-      </div>
-    </section>
+    <nav class="tabs">
+      <button class="tab-btn active" onclick="openTab('audit', this)">Audit & Inventaire</button>
+      <button class="tab-btn" onclick="openTab('checklist', this)">Checklist</button>
+      <button class="tab-btn" onclick="openTab('radio', this)">Radio & Temps réel</button>
+      <button class="tab-btn" onclick="openTab('analytics', this)">Analytics & Avant/Après</button>
+      <button class="tab-btn" onclick="openTab('blueprint', this)">Entonnoir v2</button>
+    </nav>
 
-    <section>
-      <h2>Apprentissage continu (EWMA / Z-score 7j) & Avant / Après <span class="sub" id="ana-meta"></span></h2>
-      <div class="kpis" id="baselines"></div>
-      <div id="anomalies" class="findings" style="margin-bottom:0.85rem;"></div>
+    <!-- ONGLET 1 : AUDIT & INVENTAIRE -->
+    <div id="tab-audit" class="tab-panel active">
+      <section>
+        <h2>Audit en direct — Plan cible vs Réalité <span class="sub" id="unifi-ver"></span></h2>
+        <div class="kpis">
+          <div class="kpi"><div class="label">Score de santé</div><div class="val" id="kpi-score">--</div></div>
+          <div class="kpi"><div class="label">Équipements (AP)</div><div class="val" id="kpi-dev">--</div></div>
+          <div class="kpi"><div class="label">Clients actifs</div><div class="val" id="kpi-cli">--</div></div>
+          <div class="kpi"><div class="label">Réseaux / SSID</div><div class="val" id="kpi-net">--</div></div>
+          <div class="kpi"><div class="label">TX Retries max</div><div class="val" id="kpi-retries">--</div></div>
+          <div class="kpi"><div class="label">Signal moyen</div><div class="val" id="kpi-signal">--</div></div>
+        </div>
+        <div class="findings" id="findings"><div class="sub">Chargement de l'audit...</div></div>
+        <pre id="raw-json" style="display:none; margin-top:1rem;"></pre>
+      </section>
+
+      <section>
+        <h2>Inventaire UniFi (lecture seule)</h2>
+        <div class="grid-2">
+          <div>
+            <div class="sub" style="margin-bottom:0.35rem;">Équipements adoptés</div>
+            <table>
+              <thead><tr><th>Nom</th><th>Modèle</th><th>État</th><th>CPU / RAM</th></tr></thead>
+              <tbody id="tbl-devices"><tr><td colspan="4" class="sub">--</td></tr></tbody>
+            </table>
+          </div>
+          <div>
+            <div class="sub" style="margin-bottom:0.35rem;">SSID Wi-Fi</div>
+            <table>
+              <thead><tr><th>SSID</th><th>Sécurité</th><th>Bandes</th><th>Isol.</th></tr></thead>
+              <tbody id="tbl-wifi"><tr><td colspan="4" class="sub">--</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- ONGLET 2 : CHECKLIST -->
+    <div id="tab-checklist" class="tab-panel">
+      <section>
+        <h2>Checklist d'installation & conformité <span class="sub" id="chk-summary">--</span></h2>
+        <div class="progress-bar"><div class="progress-fill" id="chk-bar" style="width:0%;"></div></div>
+        <div class="checklist" id="checklist">
+          <div class="sub">Enregistre un plan cible dans l'onglet Entonnoir v2 pour activer la checklist.</div>
+        </div>
+      </section>
+    </div>
+
+    <!-- ONGLET 3 : RADIO & TEMPS REEL -->
+    <div id="tab-radio" class="tab-panel">
+      <section>
+        <h2>Télémétrie Radio profonde (Classic API lecture seule) <span class="sub" id="classic-status"></span></h2>
+        <div id="classic-body"><div class="sub">Chargement...</div></div>
+      </section>
+
+      <section>
+        <h2>Flux temps réel WebSocket UniFi (DFS, Roaming Ping-Pong, IoT) <span class="sub" id="ws-status"></span></h2>
+        <div id="events-list" class="findings"><div class="sub">Aucun événement détecté.</div></div>
+      </section>
+    </div>
+
+    <!-- ONGLET 4 : ANALYTICS & AVANT/APRES -->
+    <div id="tab-analytics" class="tab-panel">
+      <section>
+        <h2>Apprentissage continu (EWMA / Z-score 7j) <span class="sub" id="ana-meta"></span></h2>
+        <div class="kpis" id="baselines"></div>
+        <div id="anomalies" class="findings" style="margin-bottom:0.85rem;"></div>
+        <div class="grid-2">
+          <div class="spark-wrap">
+            <div class="sub" style="margin-bottom:0.35rem;">Évolution du score de santé</div>
+            <svg id="spark-score" class="spark" viewBox="0 0 300 80" preserveAspectRatio="none"></svg>
+          </div>
+          <div class="spark-wrap">
+            <div class="sub" style="margin-bottom:0.35rem;">Évolution clients actifs</div>
+            <svg id="spark-clients" class="spark" viewBox="0 0 300 80" preserveAspectRatio="none"></svg>
+          </div>
+        </div>
+      </section>
+
       <div class="grid-2">
-        <div class="spark-wrap">
-          <div class="sub" style="margin-bottom:0.35rem;">Évolution du score de santé (derniers snapshots)</div>
-          <svg id="spark-score" class="spark" viewBox="0 0 300 80" preserveAspectRatio="none"></svg>
-        </div>
-        <div class="spark-wrap">
-          <div class="sub" style="margin-bottom:0.35rem;">Évolution clients actifs</div>
-          <svg id="spark-clients" class="spark" viewBox="0 0 300 80" preserveAspectRatio="none"></svg>
-        </div>
-      </div>
-      <div style="margin-top:1rem;">
-        <div class="sub" style="margin-bottom:0.45rem;">Changements de configuration détectés automatiquement (Avant / Après)</div>
-        <div id="changes" class="findings">
-          <div class="sub">Aucun changement de configuration détecté pour le moment.</div>
-        </div>
-      </div>
-    </section>
+        <section>
+          <h2>Changements détectés (Avant / Après)</h2>
+          <div id="changes" class="findings">
+            <div class="sub">Aucun changement de configuration détecté.</div>
+          </div>
+        </section>
 
-    <section>
-      <h2>Télémétrie Radio profonde (Classic API lecture seule) <span class="sub" id="classic-status"></span></h2>
-      <div id="classic-body">
-        <div class="sub">Chargement...</div>
+        <section>
+          <h2>Historique récent (SQLite WAL)</h2>
+          <table>
+            <thead><tr><th>Date (UTC)</th><th>Score</th><th>AP</th><th>Clients</th><th>Retries</th></tr></thead>
+            <tbody id="tbl-history"><tr><td colspan="5" class="sub">--</td></tr></tbody>
+          </table>
+        </section>
       </div>
-    </section>
+    </div>
 
-    <div class="grid-2">
+    <!-- ONGLET 5 : ENTONNOIR V2 -->
+    <div id="tab-blueprint" class="tab-panel">
       <section>
         <h2>Entonnoir de dimensionnement (v2)</h2>
         <form id="bp-form">
@@ -156,40 +224,82 @@
           </div>
           <button type="submit" style="margin-top:0.85rem;">Enregistrer le plan cible & Recalculer</button>
         </form>
-        <div id="plan-detail" style="margin-top:0.9rem;"></div>
-      </section>
-
-      <section>
-        <h2>Inventaire & Historique récent</h2>
-        <div class="sub" style="margin-bottom:0.35rem;">Équipements & SSID actifs</div>
-        <table>
-          <thead><tr><th>Équipement</th><th>Modèle</th><th>État</th><th>CPU / RAM</th></tr></thead>
-          <tbody id="tbl-devices"><tr><td colspan="4" class="sub">--</td></tr></tbody>
-        </table>
-        <table style="margin-top:0.75rem;">
-          <thead><tr><th>SSID</th><th>Sécurité</th><th>Bandes</th><th>Isol.</th></tr></thead>
-          <tbody id="tbl-wifi"><tr><td colspan="4" class="sub">--</td></tr></tbody>
-        </table>
-        <div class="sub" style="margin:0.85rem 0 0.35rem 0;">Derniers snapshots SQLite WAL</div>
-        <table>
-          <thead><tr><th>Date (UTC)</th><th>Score</th><th>AP</th><th>Clients</th><th>Retries</th></tr></thead>
-          <tbody id="tbl-history"><tr><td colspan="5" class="sub">--</td></tr></tbody>
-        </table>
+        <div id="plan-detail" style="margin-top:1rem;"></div>
       </section>
     </div>
   </main>
 
   <script>
     let lastRaw = null;
+    let selectedSiteId = '';
+    let selectedSiteName = '';
 
     function esc(s) {
       return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.style.display = 'block';
+      setTimeout(() => { el.style.display = 'none'; }, 5000);
+    }
+
+    function openTab(name, btn) {
+      document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+      document.getElementById('tab-' + name).classList.add('active');
+      btn.classList.add('active');
     }
 
     function toggleRaw() {
       const el = document.getElementById('raw-json');
       el.style.display = el.style.display === 'none' ? 'block' : 'none';
       if (lastRaw) el.textContent = JSON.stringify(lastRaw, null, 2);
+    }
+
+    function updateExportLinks() {
+      const q = selectedSiteId ? `&site=${encodeURIComponent(selectedSiteId)}` : '';
+      document.getElementById('btn-exp-md').href = `/api/export?format=md${q}`;
+      document.getElementById('btn-exp-json').href = `/api/export?format=json${q}`;
+    }
+
+    function onSiteChange() {
+      const sel = document.getElementById('site-select');
+      selectedSiteId = sel.value;
+      selectedSiteName = sel.options[sel.selectedIndex]?.dataset?.name || '';
+      updateExportLinks();
+      refreshAll();
+    }
+
+    async function loadSites() {
+      const r = await fetch('/api/sites');
+      const data = await r.json();
+      const sel = document.getElementById('site-select');
+      const sites = data.sites || [];
+      if (!sites.length) {
+        sel.style.display = 'none';
+        return;
+      }
+      sel.style.display = 'inline-block';
+      sel.innerHTML = sites.map(s =>
+        `<option value="${esc(s.id)}" data-name="${esc(s.name)}">${esc(s.name)}</option>`
+      ).join('');
+      selectedSiteId = sites[0].id;
+      selectedSiteName = sites[0].name;
+      updateExportLinks();
+    }
+
+    async function testNotify() {
+      const r = await fetch('/api/notify/test', { method: 'POST' });
+      const data = await r.json();
+      if (!data.enabled) {
+        showToast(data.message);
+      } else if (data.errors && data.errors.length) {
+        showToast(`Envoyé : ${(data.delivered || []).join(', ') || 'aucun'} | Erreurs : ${data.errors.join(', ')}`);
+      } else {
+        showToast(`Alerte de test envoyée sur : ${(data.delivered || []).join(', ')}`);
+      }
     }
 
     function drawSparkline(svgId, values, color, minFloor = null, maxCeil = null) {
@@ -228,8 +338,11 @@
     async function loadHealth() {
       const r = await fetch('/api/health');
       const h = await r.json();
+      document.getElementById('mock-badge').innerHTML = h.mock_mode ? '<span class="badge mock">MODE DÉMO</span>' : '';
+      const alertInfo = h.notifications?.any_enabled ? 'Alertes ON' : 'Alertes OFF';
+      const wsInfo = h.websocket?.connected ? 'WS ON' : 'WS OFF';
       document.getElementById('meta').textContent =
-        `(v${h.version} • Lecture seule • ${h.saved_snapshots} snapshots • ${h.detected_config_changes} chang.)`;
+        `v${h.version} • Lecture seule • ${wsInfo} • ${alertInfo} • ${h.saved_snapshots} snapshots`;
     }
 
     async function loadLatestBlueprint() {
@@ -252,14 +365,15 @@
     }
 
     async function loadHistory() {
-      const r = await fetch('/api/history');
+      const q = selectedSiteName ? `?site=${encodeURIComponent(selectedSiteName)}` : '';
+      const r = await fetch('/api/history' + q);
       const data = await r.json();
       const tb = document.getElementById('tbl-history');
       if (!data.history || data.history.length === 0) {
         tb.innerHTML = '<tr><td colspan="5" class="sub">Aucun snapshot</td></tr>';
         return;
       }
-      tb.innerHTML = data.history.slice(0, 8).map(h => `
+      tb.innerHTML = data.history.slice(0, 12).map(h => `
         <tr>
           <td>${esc(h.created_at)}</td>
           <td><strong>${h.health_score}/100</strong></td>
@@ -270,7 +384,8 @@
     }
 
     async function loadAnalytics() {
-      const r = await fetch('/api/analytics');
+      const q = selectedSiteName ? `?site=${encodeURIComponent(selectedSiteName)}` : '';
+      const r = await fetch('/api/analytics' + q);
       const a = await r.json();
       const peakTxt = a.peak_hour_utc != null ? ` • Pic horaire : ${String(a.peak_hour_utc).padStart(2,'0')}h UTC` : '';
       document.getElementById('ana-meta').textContent = `${a.sample_count} échantillons sur 7j${peakTxt}`;
@@ -284,7 +399,7 @@
 
       document.getElementById('anomalies').innerHTML = (a.anomalies || []).map(an => `
         <div class="finding ${esc(an.severity)}">
-          <div class="finding-head"><span>Anomalie statistique détectée</span><span class="badge anomaly">Z=${an.z_score}</span></div>
+          <div class="finding-head"><span>Anomalie statistique</span><span class="badge anomaly">Z=${an.z_score}</span></div>
           <div class="sub" style="margin-top:0.25rem;">${esc(an.message)}</div>
         </div>`).join('');
 
@@ -293,7 +408,7 @@
 
       const chBox = document.getElementById('changes');
       if (!a.change_impacts || a.change_impacts.length === 0) {
-        chBox.innerHTML = '<div class="sub">Aucun changement de configuration détecté depuis le démarrage. Dès que tu modifies un VLAN, un SSID ou un canal dans UniFi, un marqueur Avant/Après apparaîtra ici.</div>';
+        chBox.innerHTML = '<div class="sub">Aucun changement de configuration détecté pour ce site.</div>';
       } else {
         chBox.innerHTML = a.change_impacts.map(c => `
           <div class="finding ${esc(c.verdict)}">
@@ -310,10 +425,41 @@
       }
     }
 
+    async function loadEvents() {
+      const q = selectedSiteName ? `?site=${encodeURIComponent(selectedSiteName)}` : '';
+      const r = await fetch('/api/events' + q);
+      const data = await r.json();
+      const ws = data.websocket || {};
+      const stEl = document.getElementById('ws-status');
+      if (!ws.enabled) {
+        stEl.textContent = 'Désactivé (nécessite compte local Classic API View Only)';
+      } else if (ws.connected) {
+        stEl.textContent = `Connecté • ${ws.messages_received} trames reçues • ${ws.events_detected} détection(s)`;
+      } else {
+        stEl.textContent = `Reconnexion en cours (${ws.last_error || 'attente'})`;
+      }
+
+      const list = document.getElementById('events-list');
+      const evs = data.events || [];
+      if (!evs.length) {
+        list.innerHTML = '<div class="sub">Aucun événement DFS, ping-pong ou boucle IoT enregistré sur les 14 derniers jours.</div>';
+        return;
+      }
+      list.innerHTML = evs.map(ev => `
+        <div class="finding ${esc(ev.severity)}">
+          <div class="finding-head">
+            <span>${esc(ev.title)}</span>
+            <span class="badge ${esc(ev.severity)}">${esc(ev.kind)} • ${esc(ev.created_at)} UTC</span>
+          </div>
+          <div class="sub" style="margin-top:0.2rem;">${esc(ev.detail)}</div>
+        </div>`).join('');
+    }
+
     async function runAudit() {
+      const q = selectedSiteId ? `?site=${encodeURIComponent(selectedSiteId)}` : '';
       const fBox = document.getElementById('findings');
-      fBox.innerHTML = '<div class="sub">Interrogation du contrôleur UniFi en cours...</div>';
-      const r = await fetch('/api/audit');
+      fBox.innerHTML = '<div class="sub">Interrogation du contrôleur UniFi...</div>';
+      const r = await fetch('/api/audit' + q);
       const data = await r.json();
       lastRaw = data;
       if (document.getElementById('raw-json').style.display !== 'none') {
@@ -327,6 +473,7 @@
 
       const a = data.audit;
       const s = data.snapshot;
+      selectedSiteName = a.site_name;
       document.getElementById('unifi-ver').textContent = s.application_version ? `UniFi Network ${s.application_version}` : '';
       const scoreEl = document.getElementById('kpi-score');
       scoreEl.textContent = `${a.health_score}/100`;
@@ -348,7 +495,6 @@
           <div class="path">UniFi : ${esc(f.unifi_path)}</div>
         </div>`).join('');
 
-      // Checklist auto-vérifiée
       const chk = a.checklist || [];
       const passCount = chk.filter(c => c.status === 'pass').length;
       const autoCount = chk.filter(c => c.status !== 'manual').length;
@@ -367,15 +513,14 @@
               <div class="sub" style="margin-top:0.2rem;">${esc(c.evidence)}</div>
               <div class="path">UniFi : ${esc(c.unifi_path)}</div>
             </div>`).join('')
-        : '<div class="sub">Enregistre ton plan cible pour activer la checklist.</div>';
+        : '<div class="sub">Enregistre ton plan cible dans l\'onglet Entonnoir v2.</div>';
 
-      // Classic Radio Telemetry
       const c = s.classic || {};
       const cStatus = document.getElementById('classic-status');
       const cBody = document.getElementById('classic-body');
       if (!c.enabled) {
         cStatus.textContent = 'Non configurée (optionnelle)';
-        cBody.innerHTML = '<div class="sub">Pour débloquer l\'audit des canaux 2.4/5 GHz, largeurs de bande, puissance TX, clients faibles (&lt; -75 dBm) et AP voisins, ajoute un compte local UniFi <strong>View Only</strong> via <code>UNIFI_CLASSIC_USER</code> et <code>UNIFI_CLASSIC_PASSWORD</code> dans <code>.env</code>.</div>';
+        cBody.innerHTML = '<div class="sub">Ajoute un compte local UniFi <strong>View Only</strong> via <code>UNIFI_CLASSIC_USER</code> et <code>UNIFI_CLASSIC_PASSWORD</code> dans <code>.env</code> pour débloquer canaux, largeurs, puissance TX, clients faibles, AP voisins et WebSocket temps réel.</div>';
       } else if (!c.connected) {
         cStatus.textContent = 'Erreur de connexion';
         cBody.innerHTML = `<div class="finding warning">${esc(c.error || 'Connexion Classic API impossible')}</div>`;
@@ -405,7 +550,6 @@
           ${stickyHtml}`;
       }
 
-      // Inventaire
       document.getElementById('tbl-devices').innerHTML = s.devices.length
         ? s.devices.map(d => `
             <tr>
@@ -429,7 +573,7 @@
 
     async function refreshAll() {
       await runAudit();
-      await Promise.all([loadHealth(), loadHistory(), loadAnalytics()]);
+      await Promise.all([loadHealth(), loadHistory(), loadAnalytics(), loadEvents()]);
     }
 
     document.getElementById('bp-form').addEventListener('submit', async (e) => {
@@ -453,11 +597,15 @@
         body: JSON.stringify(payload)
       });
       renderPlanDetail(await r.json());
+      showToast('Plan cible enregistré et audit recalculé.');
       await refreshAll();
     });
 
-    loadLatestBlueprint();
-    refreshAll();
+    (async () => {
+      await loadSites();
+      await loadLatestBlueprint();
+      await refreshAll();
+    })();
   </script>
 </body>
 </html>

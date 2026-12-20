@@ -887,6 +887,7 @@ mod tests {
             site_id: "site-1".to_string(),
             site_internal_ref: "default".to_string(),
             site_name: "Default".to_string(),
+            mock: false,
             endpoints_status: EndpointsStatus {
                 info: true,
                 devices: true,

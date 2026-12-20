@@ -9,9 +9,9 @@ use tokio::sync::Mutex;
 use tracing::{info, warn};
 
 #[derive(Clone)]
-struct ClassicSession {
-    cookie_header: String,
-    is_unifi_os: bool,
+pub struct ClassicSession {
+    pub cookie_header: String,
+    pub is_unifi_os: bool,
 }
 
 #[derive(Clone)]
@@ -20,10 +20,19 @@ pub struct UnifiClient {
     base_url: Option<String>,
     api_key: Option<String>,
     preferred_site_id: Option<String>,
+    insecure_tls: bool,
+    mock_mode: bool,
     classic_user: Option<String>,
     classic_password: Option<String>,
     classic_site_override: Option<String>,
     classic_session: Arc<Mutex<Option<ClassicSession>>>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SiteInfo {
+    pub id: String,
+    pub internal_ref: String,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -90,7 +99,7 @@ pub struct ClientInfo {
 pub struct RadioInfo {
     pub device_name: String,
     pub device_mac: String,
-    pub band: String, // "2.4 GHz", "5 GHz", "6 GHz"
+    pub band: String,
     pub channel: Option<u32>,
     pub channel_config: String,
     pub width_mhz: Option<u32>,
@@ -141,6 +150,7 @@ pub struct SiteSnapshot {
     pub site_id: String,
     pub site_internal_ref: String,
     pub site_name: String,
+    pub mock: bool,
     pub endpoints_status: EndpointsStatus,
     pub devices: Vec<DeviceInfo>,
     pub networks: Vec<NetworkInfo>,
@@ -154,6 +164,10 @@ impl UnifiClient {
         let insecure_tls = std::env::var("UNIFI_INSECURE_TLS")
             .map(|v| v.eq_ignore_ascii_case("true") || v == "1")
             .unwrap_or(true);
+
+        let mock_mode = std::env::var("UNIFI_MOCK")
+            .map(|v| v.eq_ignore_ascii_case("true") || v == "1")
+            .unwrap_or(false);
 
         let http = reqwest::Client::builder()
             .danger_accept_invalid_certs(insecure_tls)
@@ -180,6 +194,8 @@ impl UnifiClient {
             base_url,
             api_key,
             preferred_site_id,
+            insecure_tls,
+            mock_mode,
             classic_user,
             classic_password,
             classic_site_override,
@@ -187,12 +203,31 @@ impl UnifiClient {
         }
     }
 
+    pub fn is_mock(&self) -> bool {
+        self.mock_mode
+    }
+
     pub fn is_configured(&self) -> bool {
-        self.base_url.is_some() && self.api_key.is_some()
+        self.mock_mode || (self.base_url.is_some() && self.api_key.is_some())
     }
 
     pub fn is_classic_configured(&self) -> bool {
-        self.base_url.is_some() && self.classic_user.is_some() && self.classic_password.is_some()
+        self.mock_mode
+            || (self.base_url.is_some()
+                && self.classic_user.is_some()
+                && self.classic_password.is_some())
+    }
+
+    pub fn base_url(&self) -> Option<&str> {
+        self.base_url.as_deref()
+    }
+
+    pub fn insecure_tls(&self) -> bool {
+        self.insecure_tls
+    }
+
+    pub fn classic_site_override(&self) -> Option<&str> {
+        self.classic_site_override.as_deref()
     }
 
     async fn get_v1(&self, path: &str) -> Result<(u16, Value), String> {
@@ -220,7 +255,65 @@ impl UnifiClient {
     }
 
     pub async fn test_sites(&self) -> Result<(u16, Value), String> {
+        if self.mock_mode {
+            let sites = mock_sites();
+            let data: Vec<Value> = sites
+                .iter()
+                .map(|s| {
+                    json!({
+                        "id": s.id,
+                        "internalReference": s.internal_ref,
+                        "name": s.name
+                    })
+                })
+                .collect();
+            return Ok((
+                200,
+                json!({
+                    "count": data.len(),
+                    "totalCount": data.len(),
+                    "data": data,
+                    "mock": true
+                }),
+            ));
+        }
         self.get_v1("sites").await
+    }
+
+    pub async fn list_sites(&self) -> Result<Vec<SiteInfo>, String> {
+        if self.mock_mode {
+            return Ok(mock_sites());
+        }
+        let (status, body) = self.get_v1("sites").await?;
+        if !(200..300).contains(&status) {
+            return Err(format!("Échec lecture /sites (HTTP {})", status));
+        }
+        let sites = body
+            .get("data")
+            .and_then(Value::as_array)
+            .ok_or_else(|| "Format /sites inattendu".to_string())?;
+
+        Ok(sites
+            .iter()
+            .filter_map(|s| {
+                let id = s.get("id").and_then(Value::as_str)?.to_string();
+                let internal_ref = s
+                    .get("internalReference")
+                    .and_then(Value::as_str)
+                    .unwrap_or("default")
+                    .to_string();
+                let name = s
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Default")
+                    .to_string();
+                Some(SiteInfo {
+                    id,
+                    internal_ref,
+                    name,
+                })
+            })
+            .collect())
     }
 
     async fn fetch_list(&self, path: &str) -> (bool, Vec<Value>) {
@@ -257,7 +350,6 @@ impl UnifiClient {
             "rememberMe": false
         });
 
-        // 1. UniFi OS (/api/auth/login)
         let unifi_os_url = format!("{}/api/auth/login", url);
         let resp = self
             .http
@@ -278,7 +370,6 @@ impl UnifiClient {
             });
         }
 
-        // 2. Fallback contrôleur autonome (/api/login)
         if status == 404 {
             let legacy_url = format!("{}/api/login", url);
             let resp2 = self
@@ -309,7 +400,7 @@ impl UnifiClient {
         ))
     }
 
-    async fn get_classic_session(&self, force_refresh: bool) -> Result<ClassicSession, String> {
+    pub async fn get_classic_session(&self, force_refresh: bool) -> Result<ClassicSession, String> {
         let mut guard = self.classic_session.lock().await;
         if !force_refresh {
             if let Some(ref session) = *guard {
@@ -367,6 +458,9 @@ impl UnifiClient {
     }
 
     async fn fetch_classic_telemetry(&self, site_internal_ref: &str) -> ClassicTelemetry {
+        if self.mock_mode {
+            return ClassicTelemetry::default();
+        }
         if !self.is_classic_configured() {
             return ClassicTelemetry::default();
         }
@@ -376,7 +470,6 @@ impl UnifiClient {
             .as_deref()
             .unwrap_or(site_internal_ref);
 
-        // Pré-chauffe la session avant les requêtes concurrentes
         if let Err(err) = self.get_classic_session(false).await {
             warn!("Classic API indisponible : {}", err);
             return ClassicTelemetry {
@@ -434,44 +527,34 @@ impl UnifiClient {
         }
     }
 
-    pub async fn fetch_snapshot(&self) -> Result<SiteSnapshot, String> {
-        let (sites_status, sites_body) = self.get_v1("sites").await?;
-        if !(200..300).contains(&sites_status) {
-            return Err(format!("Échec lecture /sites (HTTP {})", sites_status));
+    pub async fn fetch_snapshot(
+        &self,
+        site_override: Option<&str>,
+    ) -> Result<SiteSnapshot, String> {
+        if self.mock_mode {
+            return Ok(build_mock_snapshot(site_override));
         }
 
-        let sites = sites_body
-            .get("data")
-            .and_then(Value::as_array)
-            .ok_or_else(|| "Format /sites inattendu".to_string())?;
+        let sites = self.list_sites().await?;
+        let wanted = site_override
+            .filter(|s| !s.trim().is_empty())
+            .or(self.preferred_site_id.as_deref());
 
-        let chosen_site = if let Some(ref wanted) = self.preferred_site_id {
+        let chosen_site = if let Some(target) = wanted {
             sites.iter().find(|s| {
-                s.get("id").and_then(Value::as_str) == Some(wanted.as_str())
-                    || s.get("internalReference").and_then(Value::as_str) == Some(wanted.as_str())
+                s.id == target
+                    || s.internal_ref.eq_ignore_ascii_case(target)
+                    || s.name.eq_ignore_ascii_case(target)
             })
         } else {
             sites.first()
         }
+        .or_else(|| sites.first())
         .ok_or_else(|| "Aucun site UniFi trouvé".to_string())?;
 
-        let site_id = chosen_site
-            .get("id")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "Site sans identifiant".to_string())?
-            .to_string();
-
-        let site_internal_ref = chosen_site
-            .get("internalReference")
-            .and_then(Value::as_str)
-            .unwrap_or("default")
-            .to_string();
-
-        let site_name = chosen_site
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or("Default")
-            .to_string();
+        let site_id = chosen_site.id.clone();
+        let site_internal_ref = chosen_site.internal_ref.clone();
+        let site_name = chosen_site.name.clone();
 
         let devices_path = format!("sites/{}/devices?limit=200", site_id);
         let clients_path = format!("sites/{}/clients?limit=200", site_id);
@@ -539,6 +622,7 @@ impl UnifiClient {
             site_id,
             site_internal_ref,
             site_name,
+            mock: false,
             endpoints_status: EndpointsStatus {
                 info: info_ok,
                 devices: devices_ok,
@@ -553,6 +637,358 @@ impl UnifiClient {
             clients,
             classic,
         })
+    }
+}
+
+fn mock_sites() -> Vec<SiteInfo> {
+    vec![
+        SiteInfo {
+            id: "mock-site-home".to_string(),
+            internal_ref: "default".to_string(),
+            name: "Maison (Démo)".to_string(),
+        },
+        SiteInfo {
+            id: "mock-site-studio".to_string(),
+            internal_ref: "studio".to_string(),
+            name: "Atelier (Démo)".to_string(),
+        },
+    ]
+}
+
+fn build_mock_snapshot(site_override: Option<&str>) -> SiteSnapshot {
+    let is_studio = site_override.is_some_and(|s| {
+        s.eq_ignore_ascii_case("mock-site-studio")
+            || s.eq_ignore_ascii_case("studio")
+            || s.eq_ignore_ascii_case("Atelier (Démo)")
+    });
+
+    if is_studio {
+        return SiteSnapshot {
+            application_version: Some("10.6.111-mock".to_string()),
+            site_id: "mock-site-studio".to_string(),
+            site_internal_ref: "studio".to_string(),
+            site_name: "Atelier (Démo)".to_string(),
+            mock: true,
+            endpoints_status: EndpointsStatus {
+                info: true,
+                devices: true,
+                clients: true,
+                networks: true,
+                wifi: true,
+                classic_radio: true,
+            },
+            devices: vec![DeviceInfo {
+                id: "mock-dev-s1".to_string(),
+                name: "U7-Pro-Atelier".to_string(),
+                model: "U7-Pro".to_string(),
+                mac: "70:a7:41:00:02:01".to_string(),
+                ip: "10.20.0.2".to_string(),
+                state: "ONLINE".to_string(),
+                is_ap: true,
+                firmware_version: Some("7.0.95".to_string()),
+                firmware_updatable: Some(false),
+                cpu_pct: Some(18.0),
+                memory_pct: Some(41.0),
+                tx_retries_pct: Some(4.8),
+            }],
+            networks: vec![
+                NetworkInfo {
+                    id: "mock-net-s1".to_string(),
+                    name: "Trusted".to_string(),
+                    enabled: true,
+                    vlan_id: Some(10),
+                    is_default: true,
+                    internet_access_enabled: Some(true),
+                },
+                NetworkInfo {
+                    id: "mock-net-s2".to_string(),
+                    name: "IoT-Atelier".to_string(),
+                    enabled: true,
+                    vlan_id: Some(20),
+                    is_default: false,
+                    internet_access_enabled: Some(true),
+                },
+            ],
+            wifis: vec![
+                WifiInfo {
+                    id: "mock-w-s1".to_string(),
+                    name: "Atelier-5G".to_string(),
+                    enabled: true,
+                    wifi_type: "STANDARD".to_string(),
+                    security_type: "WPA2_WPA3_PERSONAL".to_string(),
+                    client_isolation: Some(false),
+                    hide_name: Some(false),
+                    frequencies_ghz: vec!["5".to_string(), "6".to_string()],
+                    band_steering: Some(true),
+                    bss_transition: Some(true),
+                    mlo_enabled: Some(true),
+                },
+                WifiInfo {
+                    id: "mock-w-s2".to_string(),
+                    name: "Atelier-IoT".to_string(),
+                    enabled: true,
+                    wifi_type: "IOT_OPTIMIZED".to_string(),
+                    security_type: "WPA2_PERSONAL".to_string(),
+                    client_isolation: Some(true),
+                    hide_name: Some(false),
+                    frequencies_ghz: vec!["2.4".to_string()],
+                    band_steering: Some(false),
+                    bss_transition: Some(false),
+                    mlo_enabled: Some(false),
+                },
+            ],
+            clients: (1..=14)
+                .map(|i| ClientInfo {
+                    id: format!("mock-sc-{}", i),
+                    name: format!("appareil-atelier-{:02}", i),
+                    ip: format!("10.20.0.{}", 20 + i),
+                    mac: format!("aa:bb:cc:20:00:{:02x}", i),
+                    connection_type: if i % 3 == 0 { "WIRED" } else { "WIRELESS" }.to_string(),
+                })
+                .collect(),
+            classic: ClassicTelemetry {
+                enabled: true,
+                connected: true,
+                error: None,
+                radios: vec![
+                    RadioInfo {
+                        device_name: "U7-Pro-Atelier".to_string(),
+                        device_mac: "70:a7:41:00:02:01".to_string(),
+                        band: "2.4 GHz".to_string(),
+                        channel: Some(11),
+                        channel_config: "11".to_string(),
+                        width_mhz: Some(20),
+                        tx_power_mode: "low".to_string(),
+                        tx_power_dbm: Some(12),
+                        channel_util_pct: Some(19.0),
+                        tx_retries_pct: Some(4.8),
+                        num_clients: Some(4),
+                    },
+                    RadioInfo {
+                        device_name: "U7-Pro-Atelier".to_string(),
+                        device_mac: "70:a7:41:00:02:01".to_string(),
+                        band: "5 GHz".to_string(),
+                        channel: Some(44),
+                        channel_config: "44".to_string(),
+                        width_mhz: Some(80),
+                        tx_power_mode: "medium".to_string(),
+                        tx_power_dbm: Some(18),
+                        channel_util_pct: Some(14.0),
+                        tx_retries_pct: Some(3.1),
+                        num_clients: Some(6),
+                    },
+                ],
+                wireless_clients_count: 10,
+                avg_signal_dbm: Some(-58.4),
+                avg_channel_util_pct: Some(16.5),
+                sticky_clients: vec![],
+                neighbor_aps: vec![],
+            },
+        };
+    }
+
+    SiteSnapshot {
+        application_version: Some("10.6.111-mock".to_string()),
+        site_id: "mock-site-home".to_string(),
+        site_internal_ref: "default".to_string(),
+        site_name: "Maison (Démo)".to_string(),
+        mock: true,
+        endpoints_status: EndpointsStatus {
+            info: true,
+            devices: true,
+            clients: true,
+            networks: true,
+            wifi: true,
+            classic_radio: true,
+        },
+        devices: vec![
+            DeviceInfo {
+                id: "mock-dev-1".to_string(),
+                name: "UX7-Salon".to_string(),
+                model: "UX7".to_string(),
+                mac: "70:a7:41:00:01:01".to_string(),
+                ip: "192.168.1.1".to_string(),
+                state: "ONLINE".to_string(),
+                is_ap: true,
+                firmware_version: Some("4.2.12".to_string()),
+                firmware_updatable: Some(false),
+                cpu_pct: Some(34.0),
+                memory_pct: Some(52.0),
+                tx_retries_pct: Some(16.4),
+            },
+            DeviceInfo {
+                id: "mock-dev-2".to_string(),
+                name: "U6-Mesh-Bureau".to_string(),
+                model: "U6-Mesh".to_string(),
+                mac: "70:a7:41:00:01:02".to_string(),
+                ip: "192.168.1.12".to_string(),
+                state: "ONLINE".to_string(),
+                is_ap: true,
+                firmware_version: Some("6.6.78".to_string()),
+                firmware_updatable: Some(true),
+                cpu_pct: Some(21.0),
+                memory_pct: Some(46.0),
+                tx_retries_pct: Some(7.2),
+            },
+        ],
+        networks: vec![
+            NetworkInfo {
+                id: "mock-net-1".to_string(),
+                name: "Default".to_string(),
+                enabled: true,
+                vlan_id: Some(1),
+                is_default: true,
+                internet_access_enabled: Some(true),
+            },
+            NetworkInfo {
+                id: "mock-net-2".to_string(),
+                name: "IoT".to_string(),
+                enabled: true,
+                vlan_id: Some(20),
+                is_default: false,
+                internet_access_enabled: Some(true),
+            },
+            NetworkInfo {
+                id: "mock-net-3".to_string(),
+                name: "Invités".to_string(),
+                enabled: true,
+                vlan_id: Some(30),
+                is_default: false,
+                internet_access_enabled: Some(true),
+            },
+        ],
+        wifis: vec![
+            WifiInfo {
+                id: "mock-w-1".to_string(),
+                name: "Maison".to_string(),
+                enabled: true,
+                wifi_type: "STANDARD".to_string(),
+                security_type: "WPA2_WPA3_PERSONAL".to_string(),
+                client_isolation: Some(false),
+                hide_name: Some(false),
+                frequencies_ghz: vec!["5".to_string(), "6".to_string()],
+                band_steering: Some(true),
+                bss_transition: Some(false),
+                mlo_enabled: Some(false),
+            },
+            WifiInfo {
+                id: "mock-w-2".to_string(),
+                name: "Maison-IoT".to_string(),
+                enabled: true,
+                wifi_type: "IOT_OPTIMIZED".to_string(),
+                security_type: "WPA2_PERSONAL".to_string(),
+                client_isolation: Some(true),
+                hide_name: Some(false),
+                frequencies_ghz: vec!["2.4".to_string()],
+                band_steering: Some(false),
+                bss_transition: Some(false),
+                mlo_enabled: Some(false),
+            },
+            WifiInfo {
+                id: "mock-w-3".to_string(),
+                name: "Maison-Invités".to_string(),
+                enabled: true,
+                wifi_type: "STANDARD".to_string(),
+                security_type: "WPA2_PERSONAL".to_string(),
+                client_isolation: Some(false),
+                hide_name: Some(false),
+                frequencies_ghz: vec!["2.4".to_string(), "5".to_string()],
+                band_steering: Some(true),
+                bss_transition: Some(true),
+                mlo_enabled: Some(false),
+            },
+        ],
+        clients: (1..=28)
+            .map(|i| ClientInfo {
+                id: format!("mock-c-{}", i),
+                name: format!("client-demo-{:02}", i),
+                ip: format!("192.168.1.{}", 30 + i),
+                mac: format!("aa:bb:cc:10:00:{:02x}", i),
+                connection_type: if i % 4 == 0 { "WIRED" } else { "WIRELESS" }.to_string(),
+            })
+            .collect(),
+        classic: ClassicTelemetry {
+            enabled: true,
+            connected: true,
+            error: None,
+            radios: vec![
+                RadioInfo {
+                    device_name: "UX7-Salon".to_string(),
+                    device_mac: "70:a7:41:00:01:01".to_string(),
+                    band: "2.4 GHz".to_string(),
+                    channel: Some(6),
+                    channel_config: "6".to_string(),
+                    width_mhz: Some(40),
+                    tx_power_mode: "auto".to_string(),
+                    tx_power_dbm: Some(20),
+                    channel_util_pct: Some(48.0),
+                    tx_retries_pct: Some(16.4),
+                    num_clients: Some(12),
+                },
+                RadioInfo {
+                    device_name: "UX7-Salon".to_string(),
+                    device_mac: "70:a7:41:00:01:01".to_string(),
+                    band: "5 GHz".to_string(),
+                    channel: Some(52),
+                    channel_config: "52".to_string(),
+                    width_mhz: Some(80),
+                    tx_power_mode: "medium".to_string(),
+                    tx_power_dbm: Some(18),
+                    channel_util_pct: Some(26.0),
+                    tx_retries_pct: Some(6.1),
+                    num_clients: Some(9),
+                },
+                RadioInfo {
+                    device_name: "U6-Mesh-Bureau".to_string(),
+                    device_mac: "70:a7:41:00:01:02".to_string(),
+                    band: "2.4 GHz".to_string(),
+                    channel: Some(1),
+                    channel_config: "1".to_string(),
+                    width_mhz: Some(20),
+                    tx_power_mode: "low".to_string(),
+                    tx_power_dbm: Some(11),
+                    channel_util_pct: Some(22.0),
+                    tx_retries_pct: Some(5.4),
+                    num_clients: Some(4),
+                },
+            ],
+            wireless_clients_count: 21,
+            avg_signal_dbm: Some(-66.8),
+            avg_channel_util_pct: Some(32.0),
+            sticky_clients: vec![StickyClient {
+                name: "Sonnette-Entree".to_string(),
+                mac: "dc:a6:32:11:22:33".to_string(),
+                essid: "Maison-IoT".to_string(),
+                band: "2.4 GHz".to_string(),
+                channel: Some(6),
+                signal_dbm: -81,
+                ap_mac: "70:a7:41:00:01:01".to_string(),
+                satisfaction: Some(54),
+            }],
+            neighbor_aps: vec![
+                NeighborAp {
+                    essid: "Livebox-Voisin1".to_string(),
+                    bssid: "00:11:22:33:44:01".to_string(),
+                    channel: 6,
+                    band: "2.4 GHz".to_string(),
+                    signal_dbm: Some(-64),
+                },
+                NeighborAp {
+                    essid: "Freebox-Voisin2".to_string(),
+                    bssid: "00:11:22:33:44:02".to_string(),
+                    channel: 6,
+                    band: "2.4 GHz".to_string(),
+                    signal_dbm: Some(-70),
+                },
+                NeighborAp {
+                    essid: "Bbox-Voisin3".to_string(),
+                    bssid: "00:11:22:33:44:03".to_string(),
+                    channel: 6,
+                    band: "2.4 GHz".to_string(),
+                    signal_dbm: Some(-72),
+                },
+            ],
+        },
     }
 }
 

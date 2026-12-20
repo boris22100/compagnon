@@ -4,19 +4,20 @@
 
 | Version | Support sécurité | Note |
 |---|---|---|
-| `0.3.x` | Oui | Version courante recommandée |
-| `0.2.x` | Maintenance critique | Mettre à jour vers `0.3.x` |
-| `0.1.x` | Non | Mettre à jour vers `>= 0.2.0` (correctif `RUSTSEC-2026-0459`) |
+| `0.4.x` | Oui | Version courante recommandée |
+| `0.3.x` | Maintenance critique | Mettre à jour vers `0.4.x` |
+| `<= 0.2.x` | Non | Mettre à jour vers `>= 0.4.0` |
 
 ## Posture de sécurité du projet
 
 - **Accès UniFi en lecture seule strict :**
-  - Sur l'API d'intégration `v1`, seules des requêtes HTTP `GET` sont émises.
-  - Sur la Classic API optionnelle, seule la requête d'ouverture de session (`/api/auth/login` ou `/api/login`) utilise `POST`, suivie exclusivement de requêtes `GET` (`/stat/device`, `/stat/sta`, `/stat/rogueap`). L'utilisation d'un compte local dédié avec le rôle **View Only** est impérative.
-- **Protection des secrets :** `UNIFI_API_KEY`, `UNIFI_CLASSIC_USER` et `UNIFI_CLASSIC_PASSWORD` sont lus uniquement depuis l'environnement (`.env` exclu de Git), conservés en mémoire vive uniquement, jamais renvoyés par les endpoints HTTP ni écrits dans les logs ou SQLite.
-- **Durcissement conteneur :** image `debian:bookworm-slim` mise à jour au build, utilisateur non-root (`uid 10001`), `cap_drop: [ALL]`, `no-new-privileges:true`, exposition par défaut sur `127.0.0.1`.
-- **Sécurité de la chaîne logicielle :** dépendances Rust verrouillées (`--locked`), audit quotidien `cargo-audit` (RustSec), scan Gitleaks, scan Trivy bloquant avant publication GHCR, épinglage par SHA pour `trivy-action`, suivi hebdomadaire Dependabot.
-- **Recommandations de déploiement :** restreindre l'accès au LAN ou placer le conteneur derrière un reverse proxy authentifié ; activer `UNIFI_INSECURE_TLS=false` si le contrôleur dispose d'un certificat TLS de confiance.
+  - API d'intégration `v1` : requêtes HTTP `GET` exclusivement.
+  - Classic API & WebSocket optionnels : seule l'ouverture de session (`/api/auth/login` ou `/api/login`) utilise `POST`, suivie exclusivement de requêtes `GET` et d'une écoute passive WebSocket (`wss://.../events`). L'usage d'un compte local dédié **View Only** est impératif.
+- **Protection des secrets :** clés API, identifiants *View Only* et URLs/tokens de webhooks (`NOTIFY_*`) sont chargés uniquement depuis l'environnement (`.env` exclu de Git), conservés en mémoire vive, jamais exposés par l'API HTTP ni écrits dans les logs ou SQLite.
+- **Vérification TLS sortante :** les notifications sortantes vérifient les certificats TLS par défaut (`NOTIFY_INSECURE_TLS=false`).
+- **Durcissement conteneur :** image `debian:bookworm-slim` minimale (sans `curl`/`wget`, `HEALTHCHECK` assuré par le binaire Rust), utilisateur non-root (`uid 10001`), `cap_drop: [ALL]`, `no-new-privileges:true`, liaison par défaut sur `127.0.0.1`.
+- **Chaîne logicielle :** dépendances verrouillées (`--locked`), `cargo-audit` quotidien (RustSec), Gitleaks, scan Trivy bloquant avant publication GHCR, épinglage par SHA pour `trivy-action`, Dependabot hebdomadaire.
+- **Recommandation de déploiement :** garder l'interface web et l'endpoint `/metrics` sur le LAN ou derrière un reverse proxy authentifié ; ne jamais exposer le port `8080` directement sur Internet.
 
 ## Signaler une vulnérabilité
 

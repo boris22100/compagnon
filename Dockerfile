@@ -29,8 +29,11 @@ ENV PORT=8080 \
     RUST_LOG=compagnon=info
 
 EXPOSE 8080
-ENTRYPOINT ["/usr/local/bin/compagnon"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD ["/usr/local/bin/compagnon", "--healthcheck"]
 
 LABEL org.opencontainers.image.source="https://github.com/boris22100/compagnon" \
       org.opencontainers.image.description="Compagnon web auto-hébergé en Rust (lecture seule) pour UniFi" \
       org.opencontainers.image.licenses="MIT"
+
+ENTRYPOINT ["/usr/local/bin/compagnon"]
