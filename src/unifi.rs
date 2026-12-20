@@ -1,8 +1,18 @@
+use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::Duration;
 
+use reqwest::header::{HeaderMap, SET_COOKIE};
 use serde::Serialize;
 use serde_json::{json, Value};
-use tracing::warn;
+use tokio::sync::Mutex;
+use tracing::{info, warn};
+
+#[derive(Clone)]
+struct ClassicSession {
+    cookie_header: String,
+    is_unifi_os: bool,
+}
 
 #[derive(Clone)]
 pub struct UnifiClient {
@@ -10,6 +20,10 @@ pub struct UnifiClient {
     base_url: Option<String>,
     api_key: Option<String>,
     preferred_site_id: Option<String>,
+    classic_user: Option<String>,
+    classic_password: Option<String>,
+    classic_site_override: Option<String>,
+    classic_session: Arc<Mutex<Option<ClassicSession>>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -19,6 +33,7 @@ pub struct EndpointsStatus {
     pub clients: bool,
     pub networks: bool,
     pub wifi: bool,
+    pub classic_radio: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -72,15 +87,66 @@ pub struct ClientInfo {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct RadioInfo {
+    pub device_name: String,
+    pub device_mac: String,
+    pub band: String, // "2.4 GHz", "5 GHz", "6 GHz"
+    pub channel: Option<u32>,
+    pub channel_config: String,
+    pub width_mhz: Option<u32>,
+    pub tx_power_mode: String,
+    pub tx_power_dbm: Option<i32>,
+    pub channel_util_pct: Option<f64>,
+    pub tx_retries_pct: Option<f64>,
+    pub num_clients: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct StickyClient {
+    pub name: String,
+    pub mac: String,
+    pub essid: String,
+    pub band: String,
+    pub channel: Option<u32>,
+    pub signal_dbm: i32,
+    pub ap_mac: String,
+    pub satisfaction: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct NeighborAp {
+    pub essid: String,
+    pub bssid: String,
+    pub channel: u32,
+    pub band: String,
+    pub signal_dbm: Option<i32>,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct ClassicTelemetry {
+    pub enabled: bool,
+    pub connected: bool,
+    pub error: Option<String>,
+    pub radios: Vec<RadioInfo>,
+    pub wireless_clients_count: usize,
+    pub avg_signal_dbm: Option<f64>,
+    pub avg_channel_util_pct: Option<f64>,
+    pub sticky_clients: Vec<StickyClient>,
+    pub neighbor_aps: Vec<NeighborAp>,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct SiteSnapshot {
     pub application_version: Option<String>,
     pub site_id: String,
+    pub site_internal_ref: String,
     pub site_name: String,
     pub endpoints_status: EndpointsStatus,
     pub devices: Vec<DeviceInfo>,
     pub networks: Vec<NetworkInfo>,
     pub wifis: Vec<WifiInfo>,
     pub clients: Vec<ClientInfo>,
+    pub classic: ClassicTelemetry,
 }
 
 impl UnifiClient {
@@ -95,31 +161,38 @@ impl UnifiClient {
             .build()
             .expect("Échec d'initialisation du client HTTP");
 
-        let base_url = std::env::var("UNIFI_URL")
-            .ok()
-            .map(|s| s.trim().trim_end_matches('/').to_string())
-            .filter(|s| !s.is_empty());
+        let env_opt = |key: &str| {
+            std::env::var(key)
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        };
 
-        let api_key = std::env::var("UNIFI_API_KEY")
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
-
-        let preferred_site_id = std::env::var("UNIFI_SITE_ID")
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
+        let base_url = env_opt("UNIFI_URL").map(|s| s.trim_end_matches('/').to_string());
+        let api_key = env_opt("UNIFI_API_KEY");
+        let preferred_site_id = env_opt("UNIFI_SITE_ID");
+        let classic_user = env_opt("UNIFI_CLASSIC_USER");
+        let classic_password = env_opt("UNIFI_CLASSIC_PASSWORD");
+        let classic_site_override = env_opt("UNIFI_CLASSIC_SITE");
 
         Self {
             http,
             base_url,
             api_key,
             preferred_site_id,
+            classic_user,
+            classic_password,
+            classic_site_override,
+            classic_session: Arc::new(Mutex::new(None)),
         }
     }
 
     pub fn is_configured(&self) -> bool {
         self.base_url.is_some() && self.api_key.is_some()
+    }
+
+    pub fn is_classic_configured(&self) -> bool {
+        self.base_url.is_some() && self.classic_user.is_some() && self.classic_password.is_some()
     }
 
     async fn get_v1(&self, path: &str) -> Result<(u16, Value), String> {
@@ -171,6 +244,196 @@ impl UnifiClient {
         }
     }
 
+    async fn classic_login(&self) -> Result<ClassicSession, String> {
+        let (Some(url), Some(user), Some(pass)) =
+            (&self.base_url, &self.classic_user, &self.classic_password)
+        else {
+            return Err("Identifiants Classic API non configurés".to_string());
+        };
+
+        let payload = json!({
+            "username": user,
+            "password": pass,
+            "rememberMe": false
+        });
+
+        // 1. UniFi OS (/api/auth/login)
+        let unifi_os_url = format!("{}/api/auth/login", url);
+        let resp = self
+            .http
+            .post(&unifi_os_url)
+            .json(&payload)
+            .send()
+            .await
+            .map_err(|e| format!("Échec connexion Classic API : {}", e))?;
+
+        let status = resp.status().as_u16();
+        if (200..300).contains(&status) {
+            let cookie = extract_cookie_header(resp.headers())
+                .ok_or_else(|| "Cookie de session absent de /api/auth/login".to_string())?;
+            info!("Session Classic API (UniFi OS, lecture seule) établie");
+            return Ok(ClassicSession {
+                cookie_header: cookie,
+                is_unifi_os: true,
+            });
+        }
+
+        // 2. Fallback contrôleur autonome (/api/login)
+        if status == 404 {
+            let legacy_url = format!("{}/api/login", url);
+            let resp2 = self
+                .http
+                .post(&legacy_url)
+                .json(&payload)
+                .send()
+                .await
+                .map_err(|e| format!("Échec connexion Classic API legacy : {}", e))?;
+            if resp2.status().is_success() {
+                let cookie = extract_cookie_header(resp2.headers())
+                    .ok_or_else(|| "Cookie de session absent de /api/login".to_string())?;
+                info!("Session Classic API (standalone, lecture seule) établie");
+                return Ok(ClassicSession {
+                    cookie_header: cookie,
+                    is_unifi_os: false,
+                });
+            }
+            return Err(format!(
+                "Authentification Classic API refusée (HTTP {})",
+                resp2.status().as_u16()
+            ));
+        }
+
+        Err(format!(
+            "Authentification Classic API refusée (HTTP {})",
+            status
+        ))
+    }
+
+    async fn get_classic_session(&self, force_refresh: bool) -> Result<ClassicSession, String> {
+        let mut guard = self.classic_session.lock().await;
+        if !force_refresh {
+            if let Some(ref session) = *guard {
+                return Ok(session.clone());
+            }
+        }
+        let session = self.classic_login().await?;
+        *guard = Some(session.clone());
+        Ok(session)
+    }
+
+    async fn classic_get_data(&self, site_ref: &str, resource: &str) -> Result<Vec<Value>, String> {
+        let url = self
+            .base_url
+            .as_ref()
+            .ok_or_else(|| "UNIFI_URL manquant".to_string())?;
+
+        for attempt in 0..2 {
+            let session = self.get_classic_session(attempt > 0).await?;
+            let endpoint = if session.is_unifi_os {
+                format!("{}/proxy/network/api/s/{}/{}", url, site_ref, resource)
+            } else {
+                format!("{}/api/s/{}/{}", url, site_ref, resource)
+            };
+
+            let resp = self
+                .http
+                .get(&endpoint)
+                .header("Cookie", &session.cookie_header)
+                .header("Accept", "application/json")
+                .send()
+                .await
+                .map_err(|e| e.to_string())?;
+
+            let status = resp.status().as_u16();
+            if (status == 401 || status == 403) && attempt == 0 {
+                continue;
+            }
+            if !(200..300).contains(&status) {
+                return Err(format!("Classic API '{}' -> HTTP {}", resource, status));
+            }
+            let body: Value = resp
+                .json()
+                .await
+                .map_err(|e| format!("JSON invalide sur '{}': {}", resource, e))?;
+            let items = body
+                .get("data")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            return Ok(items);
+        }
+
+        Err(format!("Session Classic API expirée sur '{}'", resource))
+    }
+
+    async fn fetch_classic_telemetry(&self, site_internal_ref: &str) -> ClassicTelemetry {
+        if !self.is_classic_configured() {
+            return ClassicTelemetry::default();
+        }
+
+        let site_ref = self
+            .classic_site_override
+            .as_deref()
+            .unwrap_or(site_internal_ref);
+
+        // Pré-chauffe la session avant les requêtes concurrentes
+        if let Err(err) = self.get_classic_session(false).await {
+            warn!("Classic API indisponible : {}", err);
+            return ClassicTelemetry {
+                enabled: true,
+                connected: false,
+                error: Some(err),
+                ..ClassicTelemetry::default()
+            };
+        }
+
+        let (dev_res, sta_res, rogue_res) = tokio::join!(
+            self.classic_get_data(site_ref, "stat/device"),
+            self.classic_get_data(site_ref, "stat/sta"),
+            self.classic_get_data(site_ref, "stat/rogueap"),
+        );
+
+        let raw_devs = match dev_res {
+            Ok(v) => v,
+            Err(err) => {
+                warn!("Classic stat/device en erreur : {}", err);
+                return ClassicTelemetry {
+                    enabled: true,
+                    connected: false,
+                    error: Some(err),
+                    ..ClassicTelemetry::default()
+                };
+            }
+        };
+
+        let raw_stas = sta_res.unwrap_or_default();
+        let raw_rogues = rogue_res.unwrap_or_default();
+
+        let radios = parse_classic_radios(&raw_devs);
+        let (wireless_clients_count, avg_signal_dbm, sticky_clients) =
+            parse_classic_stas(&raw_stas);
+        let neighbor_aps = parse_classic_rogues(&raw_rogues);
+
+        let util_vals: Vec<f64> = radios.iter().filter_map(|r| r.channel_util_pct).collect();
+        let avg_channel_util_pct = if util_vals.is_empty() {
+            None
+        } else {
+            Some((util_vals.iter().sum::<f64>() / util_vals.len() as f64 * 10.0).round() / 10.0)
+        };
+
+        ClassicTelemetry {
+            enabled: true,
+            connected: true,
+            error: None,
+            radios,
+            wireless_clients_count,
+            avg_signal_dbm,
+            avg_channel_util_pct,
+            sticky_clients,
+            neighbor_aps,
+        }
+    }
+
     pub async fn fetch_snapshot(&self) -> Result<SiteSnapshot, String> {
         let (sites_status, sites_body) = self.get_v1("sites").await?;
         if !(200..300).contains(&sites_status) {
@@ -198,6 +461,12 @@ impl UnifiClient {
             .ok_or_else(|| "Site sans identifiant".to_string())?
             .to_string();
 
+        let site_internal_ref = chosen_site
+            .get("internalReference")
+            .and_then(Value::as_str)
+            .unwrap_or("default")
+            .to_string();
+
         let site_name = chosen_site
             .get("name")
             .and_then(Value::as_str)
@@ -209,12 +478,13 @@ impl UnifiClient {
         let networks_path = format!("sites/{}/networks?limit=200", site_id);
         let wifi_path = format!("sites/{}/wifi/broadcasts?limit=200", site_id);
 
-        let (info_res, dev_res, cli_res, net_res, wifi_res) = tokio::join!(
+        let (info_res, dev_res, cli_res, net_res, wifi_res, classic) = tokio::join!(
             self.get_v1("info"),
             self.fetch_list(&devices_path),
             self.fetch_list(&clients_path),
             self.fetch_list(&networks_path),
             self.fetch_list(&wifi_path),
+            self.fetch_classic_telemetry(&site_internal_ref),
         );
 
         let (info_ok, application_version) = match info_res {
@@ -235,7 +505,6 @@ impl UnifiClient {
         let mut devices = Vec::with_capacity(raw_devices.len());
         for (idx, raw) in raw_devices.iter().enumerate() {
             let mut dev = parse_device(raw);
-            // Récupère les stats temps réel des 20 premiers équipements max
             if idx < 20 && !dev.id.is_empty() {
                 let stats_path = format!("sites/{}/devices/{}/statistics/latest", site_id, dev.id);
                 if let Ok((status, stats)) = self.get_v1(&stats_path).await {
@@ -252,7 +521,6 @@ impl UnifiClient {
         let mut wifis = Vec::with_capacity(raw_wifis.len());
         for (idx, raw) in raw_wifis.iter().enumerate() {
             let mut wifi = parse_wifi(raw);
-            // Récupère les détails Wi-Fi (fréquences, clientIsolation, hideName, bssTransition...)
             if idx < 15 && !wifi.id.is_empty() {
                 let detail_path = format!("sites/{}/wifi/broadcasts/{}", site_id, wifi.id);
                 if let Ok((status, detail)) = self.get_v1(&detail_path).await {
@@ -269,6 +537,7 @@ impl UnifiClient {
         Ok(SiteSnapshot {
             application_version,
             site_id,
+            site_internal_ref,
             site_name,
             endpoints_status: EndpointsStatus {
                 info: info_ok,
@@ -276,12 +545,33 @@ impl UnifiClient {
                 clients: clients_ok,
                 networks: networks_ok,
                 wifi: wifi_ok,
+                classic_radio: classic.connected,
             },
             devices,
             networks,
             wifis,
             clients,
+            classic,
         })
+    }
+}
+
+fn extract_cookie_header(headers: &HeaderMap) -> Option<String> {
+    let mut pairs = Vec::new();
+    for val in headers.get_all(SET_COOKIE) {
+        if let Ok(s) = val.to_str() {
+            if let Some(first) = s.split(';').next() {
+                let trimmed = first.trim();
+                if !trimmed.is_empty() && trimmed.contains('=') {
+                    pairs.push(trimmed.to_string());
+                }
+            }
+        }
+    }
+    if pairs.is_empty() {
+        None
+    } else {
+        Some(pairs.join("; "))
     }
 }
 
@@ -294,6 +584,184 @@ fn str_field(v: &Value, keys: &[&str]) -> Option<String> {
         }
     }
     None
+}
+
+fn val_to_string(v: Option<&Value>) -> String {
+    match v {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Number(n)) => n.to_string(),
+        _ => "unknown".to_string(),
+    }
+}
+
+fn val_to_u32(v: Option<&Value>) -> Option<u32> {
+    match v {
+        Some(Value::Number(n)) => n.as_u64().and_then(|x| u32::try_from(x).ok()),
+        Some(Value::String(s)) => s.parse::<u32>().ok(),
+        _ => None,
+    }
+}
+
+fn val_to_i32(v: Option<&Value>) -> Option<i32> {
+    match v {
+        Some(Value::Number(n)) => n.as_i64().and_then(|x| i32::try_from(x).ok()),
+        Some(Value::String(s)) => s.parse::<i32>().ok(),
+        _ => None,
+    }
+}
+
+fn map_band(code: &str) -> String {
+    match code.to_ascii_lowercase().as_str() {
+        "ng" | "2g" | "2.4" | "2.4ghz" => "2.4 GHz".to_string(),
+        "na" | "5g" | "5" | "5ghz" => "5 GHz".to_string(),
+        "6e" | "6g" | "6" | "6ghz" => "6 GHz".to_string(),
+        other => other.to_string(),
+    }
+}
+
+fn parse_classic_radios(raw_devs: &[Value]) -> Vec<RadioInfo> {
+    let mut radios = Vec::new();
+    for dev in raw_devs {
+        let dev_name = str_field(dev, &["name", "model"]).unwrap_or_else(|| "AP".to_string());
+        let dev_mac = str_field(dev, &["mac"]).unwrap_or_default();
+        let radio_table = dev
+            .get("radio_table")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let radio_stats = dev
+            .get("radio_table_stats")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+
+        for cfg in &radio_table {
+            let radio_code = str_field(cfg, &["radio"]).unwrap_or_default();
+            let iface_name = str_field(cfg, &["name"]).unwrap_or_default();
+
+            let matched_stat = radio_stats.iter().find(|s| {
+                (!iface_name.is_empty() && str_field(s, &["name"]).as_deref() == Some(&iface_name))
+                    || (!radio_code.is_empty()
+                        && str_field(s, &["radio"]).as_deref() == Some(&radio_code))
+            });
+
+            let channel_config = val_to_string(cfg.get("channel"));
+            let live_channel = matched_stat
+                .and_then(|s| val_to_u32(s.get("channel")))
+                .or_else(|| val_to_u32(cfg.get("channel")));
+
+            let width_mhz = val_to_u32(cfg.get("ht"))
+                .or_else(|| matched_stat.and_then(|s| val_to_u32(s.get("bw"))));
+
+            let tx_power_mode =
+                str_field(cfg, &["tx_power_mode"]).unwrap_or_else(|| "auto".to_string());
+            let tx_power_dbm = matched_stat.and_then(|s| val_to_i32(s.get("tx_power")));
+            let channel_util_pct =
+                matched_stat.and_then(|s| s.get("cu_total").and_then(Value::as_f64));
+            let tx_retries_pct = matched_stat.and_then(|s| {
+                s.get("tx_retries_pct")
+                    .and_then(Value::as_f64)
+                    .or_else(|| s.get("tx_retries").and_then(Value::as_f64))
+            });
+            let num_clients = matched_stat.and_then(|s| val_to_u32(s.get("num_sta")));
+
+            radios.push(RadioInfo {
+                device_name: dev_name.clone(),
+                device_mac: dev_mac.clone(),
+                band: map_band(&radio_code),
+                channel: live_channel,
+                channel_config,
+                width_mhz,
+                tx_power_mode,
+                tx_power_dbm,
+                channel_util_pct,
+                tx_retries_pct,
+                num_clients,
+            });
+        }
+    }
+    radios
+}
+
+fn parse_classic_stas(raw_stas: &[Value]) -> (usize, Option<f64>, Vec<StickyClient>) {
+    let mut wireless_count = 0usize;
+    let mut signals: Vec<i32> = Vec::new();
+    let mut sticky: Vec<StickyClient> = Vec::new();
+
+    for sta in raw_stas {
+        if sta.get("is_wired").and_then(Value::as_bool) == Some(true) {
+            continue;
+        }
+        wireless_count += 1;
+
+        let signal = val_to_i32(sta.get("signal")).filter(|&s| s < 0 && s > -110);
+        if let Some(sig) = signal {
+            signals.push(sig);
+            if sig < -75 {
+                sticky.push(StickyClient {
+                    name: str_field(sta, &["name", "hostname", "mac"])
+                        .unwrap_or_else(|| "Client".to_string()),
+                    mac: str_field(sta, &["mac"]).unwrap_or_default(),
+                    essid: str_field(sta, &["essid"]).unwrap_or_else(|| "-".to_string()),
+                    band: map_band(&str_field(sta, &["radio"]).unwrap_or_default()),
+                    channel: val_to_u32(sta.get("channel")),
+                    signal_dbm: sig,
+                    ap_mac: str_field(sta, &["ap_mac"]).unwrap_or_default(),
+                    satisfaction: val_to_u32(sta.get("satisfaction")),
+                });
+            }
+        }
+    }
+
+    sticky.sort_by_key(|c| c.signal_dbm);
+
+    let avg_signal = if signals.is_empty() {
+        None
+    } else {
+        let sum: i64 = signals.iter().map(|&x| i64::from(x)).sum();
+        Some(((sum as f64 / signals.len() as f64) * 10.0).round() / 10.0)
+    };
+
+    (wireless_count, avg_signal, sticky)
+}
+
+fn parse_classic_rogues(raw_rogues: &[Value]) -> Vec<NeighborAp> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+
+    for r in raw_rogues {
+        if let Some(age) = r.get("age").and_then(Value::as_u64) {
+            if age > 3600 {
+                continue;
+            }
+        }
+        let Some(channel) = val_to_u32(r.get("channel")).filter(|&c| c > 0) else {
+            continue;
+        };
+        let bssid = str_field(r, &["bssid"]).unwrap_or_default();
+        if !bssid.is_empty() && !seen.insert(bssid.clone()) {
+            continue;
+        }
+        let band = str_field(r, &["radio", "band"])
+            .map(|b| map_band(&b))
+            .unwrap_or_else(|| {
+                if channel <= 14 {
+                    "2.4 GHz".to_string()
+                } else {
+                    "5 GHz".to_string()
+                }
+            });
+        let signal_dbm = val_to_i32(r.get("rssi")).map(|v| if v > 0 { v - 95 } else { v });
+
+        out.push(NeighborAp {
+            essid: str_field(r, &["essid"]).unwrap_or_else(|| "<caché>".to_string()),
+            bssid,
+            channel,
+            band,
+            signal_dbm,
+        });
+    }
+    out
 }
 
 fn detect_is_ap(raw: &Value, model: &str) -> bool {

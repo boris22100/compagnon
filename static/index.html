@@ -8,38 +8,51 @@
     :root { color-scheme: dark; }
     * { box-sizing: border-box; }
     body { font-family: system-ui, -apple-system, sans-serif; background: #0b1120; color: #e2e8f0; margin: 0; padding: 1.5rem; }
-    main { max-width: 1020px; margin: 0 auto; display: grid; gap: 1.25rem; }
+    main { max-width: 1120px; margin: 0 auto; display: grid; gap: 1.25rem; }
     header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 1rem; }
-    h1 { margin: 0; font-size: 1.6rem; }
-    h2 { margin: 0 0 0.75rem 0; font-size: 1.15rem; }
-    .sub { font-size: 0.85rem; color: #94a3b8; }
+    h1 { margin: 0; font-size: 1.55rem; }
+    h2 { margin: 0 0 0.75rem 0; font-size: 1.1rem; display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
+    .sub { font-size: 0.84rem; color: #94a3b8; }
     section { background: #111c32; border: 1px solid #24324d; border-radius: 12px; padding: 1.25rem; }
-    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 0.75rem; margin-bottom: 1rem; }
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 0.75rem; margin-bottom: 1rem; }
     .kpi { background: #0b1324; border: 1px solid #1e293b; border-radius: 10px; padding: 0.85rem; }
-    .kpi .label { font-size: 0.78rem; color: #94a3b8; }
-    .kpi .val { font-size: 1.45rem; font-weight: 700; margin-top: 0.2rem; }
+    .kpi .label { font-size: 0.76rem; color: #94a3b8; }
+    .kpi .val { font-size: 1.38rem; font-weight: 700; margin-top: 0.2rem; }
     .score-good { color: #4ade80; }
     .score-warn { color: #fbbf24; }
     .score-bad { color: #f87171; }
     button { padding: 0.6rem 1rem; border: none; border-radius: 8px; background: #38bdf8; color: #082f49; font-weight: 600; cursor: pointer; }
     button:hover { background: #7dd3fc; }
     button.secondary { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; }
-    .findings { display: grid; gap: 0.65rem; }
-    .finding { background: #0b1324; border-left: 4px solid #64748b; border-radius: 8px; padding: 0.8rem 1rem; }
-    .finding.critical { border-left-color: #ef4444; }
-    .finding.warning { border-left-color: #f59e0b; }
-    .finding.info { border-left-color: #38bdf8; }
-    .finding.ok { border-left-color: #22c55e; }
-    .finding-head { display: flex; justify-content: space-between; gap: 0.5rem; font-weight: 600; }
-    .badge { font-size: 0.72rem; text-transform: uppercase; padding: 0.15rem 0.45rem; border-radius: 999px; background: #1e293b; color: #cbd5e1; }
-    .path { font-family: ui-monospace, monospace; font-size: 0.78rem; color: #7dd3fc; margin-top: 0.4rem; }
-    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1.25rem; }
-    label { display: block; margin-top: 0.65rem; font-size: 0.88rem; color: #cbd5e1; }
-    input, select { width: 100%; margin-top: 0.25rem; padding: 0.5rem; border-radius: 6px; border: 1px solid #334155; background: #0b1324; color: #f8fafc; }
-    table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+    .findings, .checklist { display: grid; gap: 0.6rem; }
+    .finding { background: #0b1324; border-left: 4px solid #64748b; border-radius: 8px; padding: 0.75rem 1rem; }
+    .finding.critical, .finding.fail, .finding.degraded { border-left-color: #ef4444; }
+    .finding.warning, .finding.anomaly { border-left-color: #f59e0b; }
+    .finding.info, .finding.manual, .finding.collecting { border-left-color: #38bdf8; }
+    .finding.ok, .finding.pass, .finding.improved { border-left-color: #22c55e; }
+    .finding-head { display: flex; justify-content: space-between; gap: 0.5rem; font-weight: 600; align-items: center; }
+    .badge { font-size: 0.7rem; text-transform: uppercase; padding: 0.15rem 0.5rem; border-radius: 999px; background: #1e293b; color: #cbd5e1; white-space: nowrap; }
+    .badge.pass, .badge.improved { background: #14532d; color: #86efac; }
+    .badge.fail, .badge.degraded, .badge.anomaly { background: #7f1d1d; color: #fca5a5; }
+    .badge.manual, .badge.collecting { background: #0c4a6e; color: #7dd3fc; }
+    .path { font-family: ui-monospace, monospace; font-size: 0.76rem; color: #7dd3fc; margin-top: 0.35rem; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1.25rem; }
+    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.65rem; }
+    label { display: block; font-size: 0.84rem; color: #cbd5e1; }
+    input, select { width: 100%; margin-top: 0.25rem; padding: 0.45rem; border-radius: 6px; border: 1px solid #334155; background: #0b1324; color: #f8fafc; }
+    .checks { display: flex; flex-wrap: wrap; gap: 1rem; margin-top: 0.75rem; }
+    .checks label { display: flex; align-items: center; gap: 0.4rem; }
+    .checks input { width: auto; margin: 0; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
     th, td { text-align: left; padding: 0.45rem 0.5rem; border-bottom: 1px solid #1e293b; }
     th { color: #94a3b8; font-weight: 600; }
-    pre { background: #020617; padding: 0.85rem; border-radius: 8px; overflow-x: auto; font-size: 0.8rem; max-height: 320px; }
+    .progress-bar { height: 8px; background: #1e293b; border-radius: 999px; overflow: hidden; margin-bottom: 0.85rem; }
+    .progress-fill { height: 100%; background: linear-gradient(90deg, #38bdf8, #22c55e); transition: width 0.3s ease; }
+    .spark-wrap { background: #0b1324; border: 1px solid #1e293b; border-radius: 10px; padding: 0.75rem; }
+    svg.spark { width: 100%; height: 80px; display: block; }
+    pre { background: #020617; padding: 0.85rem; border-radius: 8px; overflow-x: auto; font-size: 0.78rem; max-height: 300px; }
+    ul.compact { margin: 0.4rem 0 0 1.1rem; padding: 0; font-size: 0.84rem; color: #cbd5e1; }
+    ul.compact li { margin-bottom: 0.25rem; }
   </style>
 </head>
 <body>
@@ -49,79 +62,118 @@
         <h1>Compagnon UniFi <span class="sub" id="meta">(Rust • Lecture seule)</span></h1>
       </div>
       <div style="display:flex; gap:0.5rem;">
-        <button onclick="runAudit()">Ré-auditer (Vérifier mes changements)</button>
+        <button onclick="refreshAll()">Ré-auditer (Vérifier mes changements)</button>
         <button class="secondary" onclick="toggleRaw()">JSON brut</button>
       </div>
     </header>
 
     <section>
-      <h2>Audit en direct — Plan cible vs Réalité</h2>
-      <div class="kpis" id="kpis">
+      <h2>Audit en direct — Plan cible vs Réalité <span class="sub" id="unifi-ver"></span></h2>
+      <div class="kpis">
         <div class="kpi"><div class="label">Score de santé</div><div class="val" id="kpi-score">--</div></div>
         <div class="kpi"><div class="label">Équipements (AP)</div><div class="val" id="kpi-dev">--</div></div>
         <div class="kpi"><div class="label">Clients actifs</div><div class="val" id="kpi-cli">--</div></div>
-        <div class="kpi"><div class="label">Réseaux / VLANs</div><div class="val" id="kpi-net">--</div></div>
-        <div class="kpi"><div class="label">SSID actifs</div><div class="val" id="kpi-wifi">--</div></div>
+        <div class="kpi"><div class="label">Réseaux / SSID</div><div class="val" id="kpi-net">--</div></div>
+        <div class="kpi"><div class="label">TX Retries max</div><div class="val" id="kpi-retries">--</div></div>
+        <div class="kpi"><div class="label">Signal moyen</div><div class="val" id="kpi-signal">--</div></div>
       </div>
       <div class="findings" id="findings">
-        <div class="sub">Lancement de l'audit en lecture seule...</div>
+        <div class="sub">Interrogation du contrôleur UniFi en cours...</div>
       </div>
       <pre id="raw-json" style="display:none; margin-top:1rem;"></pre>
     </section>
 
     <section>
-      <h2>Inventaire UniFi (lecture seule)</h2>
+      <h2>Checklist d'installation & conformité <span class="sub" id="chk-summary">--</span></h2>
+      <div class="progress-bar"><div class="progress-fill" id="chk-bar" style="width:0%;"></div></div>
+      <div class="checklist" id="checklist">
+        <div class="sub">Enregistre ton plan cible ci-dessous pour activer la checklist vérifiable.</div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Apprentissage continu (EWMA / Z-score 7j) & Avant / Après <span class="sub" id="ana-meta"></span></h2>
+      <div class="kpis" id="baselines"></div>
+      <div id="anomalies" class="findings" style="margin-bottom:0.85rem;"></div>
       <div class="grid-2">
-        <div>
-          <div class="sub" style="margin-bottom:0.4rem;">Équipements adoptés</div>
-          <table>
-            <thead><tr><th>Nom</th><th>Modèle</th><th>État</th><th>CPU / RAM</th></tr></thead>
-            <tbody id="tbl-devices"><tr><td colspan="4" class="sub">--</td></tr></tbody>
-          </table>
+        <div class="spark-wrap">
+          <div class="sub" style="margin-bottom:0.35rem;">Évolution du score de santé (derniers snapshots)</div>
+          <svg id="spark-score" class="spark" viewBox="0 0 300 80" preserveAspectRatio="none"></svg>
         </div>
-        <div>
-          <div class="sub" style="margin-bottom:0.4rem;">SSID Wi-Fi & Réseaux</div>
-          <table>
-            <thead><tr><th>SSID</th><th>Sécurité</th><th>Bandes</th><th>Isolation</th></tr></thead>
-            <tbody id="tbl-wifi"><tr><td colspan="4" class="sub">--</td></tr></tbody>
-          </table>
+        <div class="spark-wrap">
+          <div class="sub" style="margin-bottom:0.35rem;">Évolution clients actifs</div>
+          <svg id="spark-clients" class="spark" viewBox="0 0 300 80" preserveAspectRatio="none"></svg>
         </div>
+      </div>
+      <div style="margin-top:1rem;">
+        <div class="sub" style="margin-bottom:0.45rem;">Changements de configuration détectés automatiquement (Avant / Après)</div>
+        <div id="changes" class="findings">
+          <div class="sub">Aucun changement de configuration détecté pour le moment.</div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Télémétrie Radio profonde (Classic API lecture seule) <span class="sub" id="classic-status"></span></h2>
+      <div id="classic-body">
+        <div class="sub">Chargement...</div>
       </div>
     </section>
 
     <div class="grid-2">
       <section>
-        <h2>Plan cible (Entonnoir)</h2>
+        <h2>Entonnoir de dimensionnement (v2)</h2>
         <form id="bp-form">
-          <label>Surface à couvrir (m²)
-            <input type="number" name="surface_m2" id="f-surface" value="105" min="10" required />
-          </label>
-          <label>Cloisons principales
-            <select name="wall_material" id="f-wall">
-              <option value="placo">Placo / bois</option>
-              <option value="brique" selected>Brique / plâtre</option>
-              <option value="beton">Béton armé / pierre épaisse</option>
-            </select>
-          </label>
-          <label>Nombre total d'équipements
-            <input type="number" name="clients_total" id="f-clients" value="35" min="1" required />
-          </label>
-          <label>Dont équipements IoT
-            <input type="number" name="iot_devices" id="f-iot" value="12" min="0" required />
-          </label>
-          <label>
-            <input type="checkbox" name="guest_wifi" id="f-guest" checked style="width:auto;" /> Prévoir un réseau Invités
-          </label>
-          <button type="submit" style="margin-top:0.85rem;">Enregistrer & Recalculer</button>
+          <div class="form-grid">
+            <label>Surface (m²)
+              <input type="number" name="surface_m2" id="f-surface" value="105" min="10" required />
+            </label>
+            <label>Niveaux / Étages
+              <input type="number" name="floors" id="f-floors" value="1" min="1" max="5" required />
+            </label>
+            <label>Cloisons
+              <select name="wall_material" id="f-wall">
+                <option value="placo">Placo / bois</option>
+                <option value="brique" selected>Brique / plâtre</option>
+                <option value="beton">Béton armé / pierre</option>
+              </select>
+            </label>
+            <label>Clients totaux
+              <input type="number" name="clients_total" id="f-clients" value="35" min="1" required />
+            </label>
+            <label>Objets IoT
+              <input type="number" name="iot_devices" id="f-iot" value="12" min="0" required />
+            </label>
+            <label>Caméras IP
+              <input type="number" name="camera_count" id="f-cam" value="0" min="0" required />
+            </label>
+          </div>
+          <div class="checks">
+            <label><input type="checkbox" name="guest_wifi" id="f-guest" checked /> Wi-Fi Invités</label>
+            <label><input type="checkbox" name="work_vlan" id="f-work" /> VLAN Télétravail</label>
+            <label><input type="checkbox" name="has_poe_wiring" id="f-poe" checked /> Câblage RJ45/PoE</label>
+            <label><input type="checkbox" name="isp_bridge_mode" id="f-bridge" checked /> Box en Bridge</label>
+          </div>
+          <button type="submit" style="margin-top:0.85rem;">Enregistrer le plan cible & Recalculer</button>
         </form>
-        <pre id="plan" style="display:none; margin-top:0.75rem;"></pre>
+        <div id="plan-detail" style="margin-top:0.9rem;"></div>
       </section>
 
       <section>
-        <h2>Historique des audits (SQLite WAL)</h2>
+        <h2>Inventaire & Historique récent</h2>
+        <div class="sub" style="margin-bottom:0.35rem;">Équipements & SSID actifs</div>
         <table>
-          <thead><tr><th>Date (UTC)</th><th>Score</th><th>AP</th><th>Clients</th><th>Alertes</th></tr></thead>
-          <tbody id="tbl-history"><tr><td colspan="5" class="sub">Aucun snapshot</td></tr></tbody>
+          <thead><tr><th>Équipement</th><th>Modèle</th><th>État</th><th>CPU / RAM</th></tr></thead>
+          <tbody id="tbl-devices"><tr><td colspan="4" class="sub">--</td></tr></tbody>
+        </table>
+        <table style="margin-top:0.75rem;">
+          <thead><tr><th>SSID</th><th>Sécurité</th><th>Bandes</th><th>Isol.</th></tr></thead>
+          <tbody id="tbl-wifi"><tr><td colspan="4" class="sub">--</td></tr></tbody>
+        </table>
+        <div class="sub" style="margin:0.85rem 0 0.35rem 0;">Derniers snapshots SQLite WAL</div>
+        <table>
+          <thead><tr><th>Date (UTC)</th><th>Score</th><th>AP</th><th>Clients</th><th>Retries</th></tr></thead>
+          <tbody id="tbl-history"><tr><td colspan="5" class="sub">--</td></tr></tbody>
         </table>
       </section>
     </div>
@@ -140,25 +192,62 @@
       if (lastRaw) el.textContent = JSON.stringify(lastRaw, null, 2);
     }
 
+    function drawSparkline(svgId, values, color, minFloor = null, maxCeil = null) {
+      const svg = document.getElementById(svgId);
+      if (!values || values.length < 2) {
+        svg.innerHTML = '<text x="10" y="45" fill="#64748b" font-size="11">Collecte en cours (min. 2 points)...</text>';
+        return;
+      }
+      const w = 300, h = 80, pad = 6;
+      const min = minFloor !== null ? Math.min(minFloor, ...values) : Math.min(...values);
+      const max = maxCeil !== null ? Math.max(maxCeil, ...values) : Math.max(...values);
+      const span = (max - min) || 1;
+      const pts = values.map((v, i) => {
+        const x = pad + (i * (w - pad * 2)) / (values.length - 1);
+        const y = h - pad - ((v - min) * (h - pad * 2)) / span;
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      }).join(' ');
+      svg.innerHTML = `<polyline fill="none" stroke="${color}" stroke-width="2.2" points="${pts}" />`;
+    }
+
+    function renderPlanDetail(plan) {
+      if (!plan) return;
+      const vlansHtml = (plan.vlan_specs || []).map(v =>
+        `<tr><td><strong>VLAN ${v.id}</strong></td><td>${esc(v.name)}</td><td><code>${esc(v.cidr)}</code></td><td>${esc(v.purpose)}</td></tr>`
+      ).join('');
+      const fwHtml = (plan.firewall_rules || []).map(r => `<li>${esc(r)}</li>`).join('');
+      const notesHtml = (plan.radio_notes || []).map(n => `<li>${esc(n)}</li>`).join('');
+      document.getElementById('plan-detail').innerHTML = `
+        <div class="sub"><strong>Plan cible :</strong> ${plan.recommended_aps} AP recommandé(s)</div>
+        ${vlansHtml ? `<table style="margin-top:0.5rem;"><thead><tr><th>VLAN</th><th>Zone</th><th>CIDR</th><th>Usage</th></tr></thead><tbody>${vlansHtml}</tbody></table>` : ''}
+        ${fwHtml ? `<div class="sub" style="margin-top:0.65rem;">Matrice Firewall recommandée :</div><ul class="compact">${fwHtml}</ul>` : ''}
+        ${notesHtml ? `<div class="sub" style="margin-top:0.65rem;">Notes Radio & Architecture :</div><ul class="compact">${notesHtml}</ul>` : ''}
+      `;
+    }
+
     async function loadHealth() {
       const r = await fetch('/api/health');
       const h = await r.json();
       document.getElementById('meta').textContent =
-        `(v${h.version} • Lecture seule • ${h.saved_snapshots} snapshots)`;
+        `(v${h.version} • Lecture seule • ${h.saved_snapshots} snapshots • ${h.detected_config_changes} chang.)`;
     }
 
     async function loadLatestBlueprint() {
       const r = await fetch('/api/blueprint/latest');
       const data = await r.json();
       if (data.found) {
-        document.getElementById('f-surface').value = data.input.surface_m2;
-        document.getElementById('f-wall').value = data.input.wall_material;
-        document.getElementById('f-clients').value = data.input.clients_total;
-        document.getElementById('f-iot').value = data.input.iot_devices;
-        document.getElementById('f-guest').checked = data.input.guest_wifi;
-        const out = document.getElementById('plan');
-        out.style.display = 'block';
-        out.textContent = JSON.stringify(data.plan, null, 2);
+        const i = data.input;
+        document.getElementById('f-surface').value = i.surface_m2;
+        document.getElementById('f-floors').value = i.floors ?? 1;
+        document.getElementById('f-wall').value = i.wall_material;
+        document.getElementById('f-clients').value = i.clients_total;
+        document.getElementById('f-iot').value = i.iot_devices;
+        document.getElementById('f-cam').value = i.camera_count ?? 0;
+        document.getElementById('f-guest').checked = !!i.guest_wifi;
+        document.getElementById('f-work').checked = !!i.work_vlan;
+        document.getElementById('f-poe').checked = i.has_poe_wiring !== false;
+        document.getElementById('f-bridge').checked = i.isp_bridge_mode !== false;
+        renderPlanDetail(data.plan);
       }
     }
 
@@ -167,17 +256,58 @@
       const data = await r.json();
       const tb = document.getElementById('tbl-history');
       if (!data.history || data.history.length === 0) {
-        tb.innerHTML = '<tr><td colspan="5" class="sub">Aucun snapshot enregistré</td></tr>';
+        tb.innerHTML = '<tr><td colspan="5" class="sub">Aucun snapshot</td></tr>';
         return;
       }
-      tb.innerHTML = data.history.slice(0, 10).map(h => `
+      tb.innerHTML = data.history.slice(0, 8).map(h => `
         <tr>
           <td>${esc(h.created_at)}</td>
           <td><strong>${h.health_score}/100</strong></td>
           <td>${h.aps_count}</td>
           <td>${h.clients_count}</td>
-          <td>${h.critical_count} crit / ${h.warning_count} warn</td>
+          <td>${h.max_tx_retries_pct != null ? h.max_tx_retries_pct.toFixed(1)+'%' : '-'}</td>
         </tr>`).join('');
+    }
+
+    async function loadAnalytics() {
+      const r = await fetch('/api/analytics');
+      const a = await r.json();
+      const peakTxt = a.peak_hour_utc != null ? ` • Pic horaire : ${String(a.peak_hour_utc).padStart(2,'0')}h UTC` : '';
+      document.getElementById('ana-meta').textContent = `${a.sample_count} échantillons sur 7j${peakTxt}`;
+
+      document.getElementById('baselines').innerHTML = (a.baselines || []).map(b => `
+        <div class="kpi">
+          <div class="label">${esc(b.label)} <span class="badge ${esc(b.status)}">${esc(b.status)}</span></div>
+          <div class="val">${b.latest != null ? b.latest + b.unit : '--'}</div>
+          <div class="sub">EWMA : ${b.ewma != null ? b.ewma + b.unit : '-'} ${b.z_score != null ? '• Z=' + b.z_score : ''}</div>
+        </div>`).join('');
+
+      document.getElementById('anomalies').innerHTML = (a.anomalies || []).map(an => `
+        <div class="finding ${esc(an.severity)}">
+          <div class="finding-head"><span>Anomalie statistique détectée</span><span class="badge anomaly">Z=${an.z_score}</span></div>
+          <div class="sub" style="margin-top:0.25rem;">${esc(an.message)}</div>
+        </div>`).join('');
+
+      drawSparkline('spark-score', (a.series || []).map(p => p.health_score), '#4ade80', 0, 100);
+      drawSparkline('spark-clients', (a.series || []).map(p => p.clients_count), '#38bdf8', 0, null);
+
+      const chBox = document.getElementById('changes');
+      if (!a.change_impacts || a.change_impacts.length === 0) {
+        chBox.innerHTML = '<div class="sub">Aucun changement de configuration détecté depuis le démarrage. Dès que tu modifies un VLAN, un SSID ou un canal dans UniFi, un marqueur Avant/Après apparaîtra ici.</div>';
+      } else {
+        chBox.innerHTML = a.change_impacts.map(c => `
+          <div class="finding ${esc(c.verdict)}">
+            <div class="finding-head">
+              <span>${esc(c.created_at)} UTC — ${esc(c.change_summary)}</span>
+              <span class="badge ${esc(c.verdict)}">${esc(c.verdict)} (${c.samples_after} pts)</span>
+            </div>
+            <div class="sub" style="margin-top:0.25rem;">
+              Score : ${c.score_before} → ${c.score_after ?? '...'} (${c.delta_score != null ? (c.delta_score >= 0 ? '+' : '') + c.delta_score : 'en cours'})
+              ${c.delta_retries != null ? ` • Retries : ${c.delta_retries >= 0 ? '+' : ''}${c.delta_retries}%` : ''}
+              ${c.delta_signal != null ? ` • Signal : ${c.delta_signal >= 0 ? '+' : ''}${c.delta_signal} dBm` : ''}
+            </div>
+          </div>`).join('');
+      }
     }
 
     async function runAudit() {
@@ -197,14 +327,16 @@
 
       const a = data.audit;
       const s = data.snapshot;
+      document.getElementById('unifi-ver').textContent = s.application_version ? `UniFi Network ${s.application_version}` : '';
       const scoreEl = document.getElementById('kpi-score');
       scoreEl.textContent = `${a.health_score}/100`;
       scoreEl.className = 'val ' + (a.health_score >= 85 ? 'score-good' : a.health_score >= 60 ? 'score-warn' : 'score-bad');
 
       document.getElementById('kpi-dev').textContent = `${a.summary.devices_total} (${a.summary.aps_count} AP)`;
       document.getElementById('kpi-cli').textContent = a.summary.clients_count;
-      document.getElementById('kpi-net').textContent = a.summary.networks_count;
-      document.getElementById('kpi-wifi').textContent = a.summary.wifi_enabled_count;
+      document.getElementById('kpi-net').textContent = `${a.summary.networks_count} / ${a.summary.wifi_enabled_count}`;
+      document.getElementById('kpi-retries').textContent = a.summary.max_tx_retries_pct != null ? `${a.summary.max_tx_retries_pct.toFixed(1)}%` : '--';
+      document.getElementById('kpi-signal').textContent = a.summary.avg_signal_dbm != null ? `${a.summary.avg_signal_dbm} dBm` : '--';
 
       fBox.innerHTML = a.findings.map(f => `
         <div class="finding ${esc(f.severity)}">
@@ -212,10 +344,68 @@
             <span>${esc(f.title)}</span>
             <span class="badge">${esc(f.category)} • ${esc(f.severity)}</span>
           </div>
-          <div class="sub" style="margin-top:0.3rem;">${esc(f.detail)}</div>
+          <div class="sub" style="margin-top:0.25rem;">${esc(f.detail)}</div>
           <div class="path">UniFi : ${esc(f.unifi_path)}</div>
         </div>`).join('');
 
+      // Checklist auto-vérifiée
+      const chk = a.checklist || [];
+      const passCount = chk.filter(c => c.status === 'pass').length;
+      const autoCount = chk.filter(c => c.status !== 'manual').length;
+      const pct = autoCount > 0 ? Math.round((passCount / autoCount) * 100) : 0;
+      document.getElementById('chk-summary').textContent = chk.length
+        ? `${passCount}/${autoCount} contrôles auto validés (${chk.length - autoCount} manuel(s))`
+        : 'Aucun plan cible';
+      document.getElementById('chk-bar').style.width = `${pct}%`;
+      document.getElementById('checklist').innerHTML = chk.length
+        ? chk.map(c => `
+            <div class="finding ${esc(c.status)}">
+              <div class="finding-head">
+                <span>${esc(c.title)}</span>
+                <span class="badge ${esc(c.status)}">${c.status === 'pass' ? 'OK' : c.status === 'fail' ? 'À faire' : 'Manuel'}</span>
+              </div>
+              <div class="sub" style="margin-top:0.2rem;">${esc(c.evidence)}</div>
+              <div class="path">UniFi : ${esc(c.unifi_path)}</div>
+            </div>`).join('')
+        : '<div class="sub">Enregistre ton plan cible pour activer la checklist.</div>';
+
+      // Classic Radio Telemetry
+      const c = s.classic || {};
+      const cStatus = document.getElementById('classic-status');
+      const cBody = document.getElementById('classic-body');
+      if (!c.enabled) {
+        cStatus.textContent = 'Non configurée (optionnelle)';
+        cBody.innerHTML = '<div class="sub">Pour débloquer l\'audit des canaux 2.4/5 GHz, largeurs de bande, puissance TX, clients faibles (&lt; -75 dBm) et AP voisins, ajoute un compte local UniFi <strong>View Only</strong> via <code>UNIFI_CLASSIC_USER</code> et <code>UNIFI_CLASSIC_PASSWORD</code> dans <code>.env</code>.</div>';
+      } else if (!c.connected) {
+        cStatus.textContent = 'Erreur de connexion';
+        cBody.innerHTML = `<div class="finding warning">${esc(c.error || 'Connexion Classic API impossible')}</div>`;
+      } else {
+        cStatus.textContent = `Connectée • ${c.radios.length} radio(s) • ${c.neighbor_aps.length} AP voisin(s)`;
+        const radRows = c.radios.map(rad => `
+          <tr>
+            <td>${esc(rad.device_name)}</td>
+            <td>${esc(rad.band)}</td>
+            <td>Ch ${rad.channel ?? '-'} <span class="sub">(${esc(rad.channel_config)})</span></td>
+            <td>${rad.width_mhz ? rad.width_mhz + ' MHz' : '-'}</td>
+            <td>${esc(rad.tx_power_mode)}${rad.tx_power_dbm != null ? ' (' + rad.tx_power_dbm + ' dBm)' : ''}</td>
+            <td>${rad.channel_util_pct != null ? rad.channel_util_pct.toFixed(0) + '%' : '-'}</td>
+            <td>${rad.num_clients ?? '-'}</td>
+          </tr>`).join('');
+        const stickyHtml = c.sticky_clients.length
+          ? `<div class="sub" style="margin:0.75rem 0 0.35rem 0;">Clients avec signal faible (&lt; -75 dBm)</div>
+             <table><thead><tr><th>Client</th><th>SSID</th><th>Bande</th><th>Signal</th></tr></thead><tbody>` +
+            c.sticky_clients.slice(0, 10).map(sc => `<tr><td>${esc(sc.name)}</td><td>${esc(sc.essid)}</td><td>${esc(sc.band)}</td><td class="score-bad">${sc.signal_dbm} dBm</td></tr>`).join('') +
+            '</tbody></table>'
+          : '<div class="sub" style="margin-top:0.6rem;">Aucun client faible (&lt; -75 dBm) détecté.</div>';
+        cBody.innerHTML = `
+          <table>
+            <thead><tr><th>AP</th><th>Bande</th><th>Canal</th><th>Largeur</th><th>Puissance TX</th><th>Occup. canal</th><th>Clients</th></tr></thead>
+            <tbody>${radRows || '<tr><td colspan="7" class="sub">Aucune radio remontée</td></tr>'}</tbody>
+          </table>
+          ${stickyHtml}`;
+      }
+
+      // Inventaire
       document.getElementById('tbl-devices').innerHTML = s.devices.length
         ? s.devices.map(d => `
             <tr>
@@ -224,7 +414,7 @@
               <td>${esc(d.state)}</td>
               <td>${d.cpu_pct != null ? d.cpu_pct.toFixed(0)+'%' : '-'} / ${d.memory_pct != null ? d.memory_pct.toFixed(0)+'%' : '-'}</td>
             </tr>`).join('')
-        : '<tr><td colspan="4" class="sub">Aucun équipement remonté</td></tr>';
+        : '<tr><td colspan="4" class="sub">Aucun équipement</td></tr>';
 
       document.getElementById('tbl-wifi').innerHTML = s.wifis.length
         ? s.wifis.map(w => `
@@ -234,10 +424,12 @@
               <td>${esc((w.frequencies_ghz || []).join(', ') || '-')}</td>
               <td>${w.client_isolation === true ? 'Oui' : w.client_isolation === false ? 'Non' : '-'}</td>
             </tr>`).join('')
-        : '<tr><td colspan="4" class="sub">Aucun SSID remonté (API v1)</td></tr>';
+        : '<tr><td colspan="4" class="sub">Aucun SSID</td></tr>';
+    }
 
-      loadHealth();
-      loadHistory();
+    async function refreshAll() {
+      await runAudit();
+      await Promise.all([loadHealth(), loadHistory(), loadAnalytics()]);
     }
 
     document.getElementById('bp-form').addEventListener('submit', async (e) => {
@@ -245,26 +437,27 @@
       const fd = new FormData(e.target);
       const payload = {
         surface_m2: Number(fd.get('surface_m2')),
+        floors: Number(fd.get('floors')),
         wall_material: fd.get('wall_material'),
         clients_total: Number(fd.get('clients_total')),
         iot_devices: Number(fd.get('iot_devices')),
-        guest_wifi: fd.get('guest_wifi') === 'on'
+        camera_count: Number(fd.get('camera_count')),
+        guest_wifi: fd.get('guest_wifi') === 'on',
+        work_vlan: fd.get('work_vlan') === 'on',
+        has_poe_wiring: fd.get('has_poe_wiring') === 'on',
+        isp_bridge_mode: fd.get('isp_bridge_mode') === 'on'
       };
       const r = await fetch('/api/blueprint', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });
-      const out = document.getElementById('plan');
-      out.style.display = 'block';
-      out.textContent = JSON.stringify(await r.json(), null, 2);
-      runAudit();
+      renderPlanDetail(await r.json());
+      await refreshAll();
     });
 
-    loadHealth();
     loadLatestBlueprint();
-    loadHistory();
-    runAudit();
+    refreshAll();
   </script>
 </body>
 </html>

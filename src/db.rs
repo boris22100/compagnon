@@ -5,7 +5,7 @@ use rusqlite::{params, Connection, Error as SqlError};
 use serde::Serialize;
 
 use crate::audit::AuditReport;
-use crate::blueprint::{BlueprintInput, BlueprintPlan};
+use crate::blueprint::{compute_blueprint, BlueprintInput, BlueprintPlan};
 
 #[derive(Clone)]
 pub struct Db {
@@ -23,6 +23,37 @@ pub struct HistoryPoint {
     pub clients_count: usize,
     pub critical_count: usize,
     pub warning_count: usize,
+    pub max_tx_retries_pct: Option<f64>,
+    pub avg_signal_dbm: Option<f64>,
+    pub avg_channel_util_pct: Option<f64>,
+    pub sticky_clients_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ConfigChangeRow {
+    pub id: i64,
+    pub created_at: String,
+    pub site_name: String,
+    pub prev_hash: String,
+    pub new_hash: String,
+    pub change_summary: String,
+    pub score_before: i64,
+    pub retries_before: Option<f64>,
+    pub signal_before: Option<f64>,
+}
+
+fn ensure_column(conn: &Connection, table: &str, col: &str, col_def: &str) {
+    let pragma = format!("PRAGMA table_info({})", table);
+    let mut stmt = conn.prepare(&pragma).expect("PRAGMA table_info failed");
+    let exists = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .expect("query_map table_info failed")
+        .filter_map(Result::ok)
+        .any(|name| name == col);
+    if !exists {
+        let alter = format!("ALTER TABLE {} ADD COLUMN {} {}", table, col, col_def);
+        conn.execute(&alter, []).expect("ALTER TABLE failed");
+    }
 }
 
 impl Db {
@@ -63,9 +94,37 @@ impl Db {
                  critical_count INTEGER NOT NULL,
                  warning_count INTEGER NOT NULL,
                  report_json TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS config_changes (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                 site_name TEXT NOT NULL,
+                 prev_hash TEXT NOT NULL,
+                 new_hash TEXT NOT NULL,
+                 change_summary TEXT NOT NULL,
+                 score_before INTEGER NOT NULL,
+                 retries_before REAL,
+                 signal_before REAL
              );",
         )
         .expect("Échec d'initialisation du schéma SQLite");
+
+        // Migrations idempotentes v0.2 -> v0.3
+        ensure_column(&conn, "audit_snapshots", "max_tx_retries", "REAL");
+        ensure_column(&conn, "audit_snapshots", "avg_signal_dbm", "REAL");
+        ensure_column(&conn, "audit_snapshots", "avg_channel_util", "REAL");
+        ensure_column(
+            &conn,
+            "audit_snapshots",
+            "sticky_clients",
+            "INTEGER NOT NULL DEFAULT 0",
+        );
+        ensure_column(
+            &conn,
+            "audit_snapshots",
+            "config_hash",
+            "TEXT NOT NULL DEFAULT ''",
+        );
 
         Self {
             conn: Arc::new(Mutex::new(conn)),
@@ -81,6 +140,12 @@ impl Db {
     pub fn count_snapshots(&self) -> i64 {
         let conn = self.conn.lock().expect("mutex SQLite verrouillé");
         conn.query_row("SELECT COUNT(*) FROM audit_snapshots", [], |row| row.get(0))
+            .unwrap_or(-1)
+    }
+
+    pub fn count_config_changes(&self) -> i64 {
+        let conn = self.conn.lock().expect("mutex SQLite verrouillé");
+        conn.query_row("SELECT COUNT(*) FROM config_changes", [], |row| row.get(0))
             .unwrap_or(-1)
     }
 
@@ -106,22 +171,60 @@ impl Db {
 
         match row {
             Ok((in_json, pl_json)) => {
-                let input = serde_json::from_str(&in_json).ok()?;
-                let plan = serde_json::from_str(&pl_json).ok()?;
+                let input: BlueprintInput = serde_json::from_str(&in_json).ok()?;
+                let mut plan: BlueprintPlan = serde_json::from_str(&pl_json).ok()?;
+                // Enrichit automatiquement un blueprint sauvegardé en v0.1/v0.2
+                if plan.checklist.is_empty() {
+                    plan = compute_blueprint(&input);
+                }
                 Some((input, plan))
             }
             Err(_) => None,
         }
     }
 
-    pub fn save_audit_snapshot(&self, report: &AuditReport) {
+    pub fn save_audit_snapshot(&self, report: &AuditReport, allow_change_detection: bool) {
         if let Ok(report_json) = serde_json::to_string(report) {
             let conn = self.conn.lock().expect("mutex SQLite verrouillé");
+
+            if allow_change_detection && !report.config_hash.is_empty() {
+                let prev: Result<(String, i64, Option<f64>, Option<f64>), SqlError> = conn
+                    .query_row(
+                        "SELECT config_hash, health_score, max_tx_retries, avg_signal_dbm
+                         FROM audit_snapshots
+                         WHERE config_hash != ''
+                         ORDER BY id DESC LIMIT 1",
+                        [],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                    );
+
+                if let Ok((prev_hash, prev_score, prev_retries, prev_signal)) = prev {
+                    if prev_hash != report.config_hash {
+                        let _ = conn.execute(
+                            "INSERT INTO config_changes (
+                                site_name, prev_hash, new_hash, change_summary,
+                                score_before, retries_before, signal_before
+                             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                            params![
+                                report.site_name,
+                                prev_hash,
+                                report.config_hash,
+                                report.config_summary,
+                                prev_score,
+                                prev_retries,
+                                prev_signal
+                            ],
+                        );
+                    }
+                }
+            }
+
             let _ = conn.execute(
                 "INSERT INTO audit_snapshots (
                     site_name, health_score, devices_total, aps_count,
-                    clients_count, critical_count, warning_count, report_json
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    clients_count, critical_count, warning_count, report_json,
+                    max_tx_retries, avg_signal_dbm, avg_channel_util, sticky_clients, config_hash
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
                 params![
                     report.site_name,
                     i64::from(report.health_score),
@@ -130,12 +233,22 @@ impl Db {
                     report.summary.clients_count as i64,
                     report.summary.critical_count as i64,
                     report.summary.warning_count as i64,
-                    report_json
+                    report_json,
+                    report.summary.max_tx_retries_pct,
+                    report.summary.avg_signal_dbm,
+                    report.summary.avg_channel_util_pct,
+                    report.summary.sticky_clients_count as i64,
+                    report.config_hash
                 ],
             );
+
             // Rétention automatique : 30 jours
             let _ = conn.execute(
                 "DELETE FROM audit_snapshots WHERE created_at < datetime('now', '-30 days')",
+                [],
+            );
+            let _ = conn.execute(
+                "DELETE FROM config_changes WHERE created_at < datetime('now', '-60 days')",
                 [],
             );
         }
@@ -145,7 +258,8 @@ impl Db {
         let conn = self.conn.lock().expect("mutex SQLite verrouillé");
         let mut stmt = match conn.prepare(
             "SELECT id, created_at, site_name, health_score, devices_total,
-                    aps_count, clients_count, critical_count, warning_count
+                    aps_count, clients_count, critical_count, warning_count,
+                    max_tx_retries, avg_signal_dbm, avg_channel_util, sticky_clients
              FROM audit_snapshots
              ORDER BY id DESC
              LIMIT ?1",
@@ -165,6 +279,82 @@ impl Db {
                 clients_count: r.get::<_, i64>(6)?.max(0) as usize,
                 critical_count: r.get::<_, i64>(7)?.max(0) as usize,
                 warning_count: r.get::<_, i64>(8)?.max(0) as usize,
+                max_tx_retries_pct: r.get(9)?,
+                avg_signal_dbm: r.get(10)?,
+                avg_channel_util_pct: r.get(11)?,
+                sticky_clients_count: r.get::<_, i64>(12)?.max(0) as usize,
+            })
+        }) {
+            Ok(r) => r,
+            Err(_) => return Vec::new(),
+        };
+
+        rows.filter_map(Result::ok).collect()
+    }
+
+    pub fn snapshots_last_days_asc(&self, days: i64) -> Vec<HistoryPoint> {
+        let conn = self.conn.lock().expect("mutex SQLite verrouillé");
+        let modifier = format!("-{} days", days.max(1));
+        let mut stmt = match conn.prepare(
+            "SELECT id, created_at, site_name, health_score, devices_total,
+                    aps_count, clients_count, critical_count, warning_count,
+                    max_tx_retries, avg_signal_dbm, avg_channel_util, sticky_clients
+             FROM audit_snapshots
+             WHERE created_at >= datetime('now', ?1)
+             ORDER BY id ASC",
+        ) {
+            Ok(s) => s,
+            Err(_) => return Vec::new(),
+        };
+
+        let rows = match stmt.query_map(params![modifier], |r| {
+            Ok(HistoryPoint {
+                id: r.get(0)?,
+                created_at: r.get(1)?,
+                site_name: r.get(2)?,
+                health_score: r.get::<_, i64>(3)?.clamp(0, 100) as u8,
+                devices_total: r.get::<_, i64>(4)?.max(0) as usize,
+                aps_count: r.get::<_, i64>(5)?.max(0) as usize,
+                clients_count: r.get::<_, i64>(6)?.max(0) as usize,
+                critical_count: r.get::<_, i64>(7)?.max(0) as usize,
+                warning_count: r.get::<_, i64>(8)?.max(0) as usize,
+                max_tx_retries_pct: r.get(9)?,
+                avg_signal_dbm: r.get(10)?,
+                avg_channel_util_pct: r.get(11)?,
+                sticky_clients_count: r.get::<_, i64>(12)?.max(0) as usize,
+            })
+        }) {
+            Ok(r) => r,
+            Err(_) => return Vec::new(),
+        };
+
+        rows.filter_map(Result::ok).collect()
+    }
+
+    pub fn recent_config_changes(&self, limit: usize) -> Vec<ConfigChangeRow> {
+        let conn = self.conn.lock().expect("mutex SQLite verrouillé");
+        let mut stmt = match conn.prepare(
+            "SELECT id, created_at, site_name, prev_hash, new_hash,
+                    change_summary, score_before, retries_before, signal_before
+             FROM config_changes
+             ORDER BY id DESC
+             LIMIT ?1",
+        ) {
+            Ok(s) => s,
+            Err(_) => return Vec::new(),
+        };
+
+        let rows = match stmt.query_map(params![limit as i64], |r| {
+            Ok(ConfigChangeRow {
+                id: r.get(0)?,
+                created_at: r.get(1)?,
+                site_name: r.get(2)?,
+                prev_hash: r.get(3)?,
+                new_hash: r.get(4)?,
+                change_summary: r.get(5)?,
+                score_before: r.get(6)?,
+                retries_before: r.get(7)?,
+                signal_before: r.get(8)?,
             })
         }) {
             Ok(r) => r,
@@ -178,7 +368,6 @@ impl Db {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::blueprint::compute_blueprint;
 
     #[test]
     fn saves_and_reads_latest_blueprint() {
@@ -187,10 +376,15 @@ mod tests {
 
         let input = BlueprintInput {
             surface_m2: 105,
+            floors: 1,
             wall_material: "brique".to_string(),
             clients_total: 30,
             iot_devices: 8,
             guest_wifi: true,
+            camera_count: 0,
+            work_vlan: false,
+            has_poe_wiring: true,
+            isp_bridge_mode: true,
         };
         let plan = compute_blueprint(&input);
         db.save_blueprint(&input, &plan);
@@ -199,5 +393,6 @@ mod tests {
         let (loaded_in, loaded_plan) = db.latest_blueprint().expect("blueprint attendu");
         assert_eq!(loaded_in.surface_m2, 105);
         assert_eq!(loaded_plan.recommended_aps, plan.recommended_aps);
+        assert!(!loaded_plan.checklist.is_empty());
     }
 }

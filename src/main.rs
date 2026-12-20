@@ -1,3 +1,4 @@
+mod analytics;
 mod audit;
 mod blueprint;
 mod db;
@@ -16,10 +17,11 @@ use axum::{
 use serde_json::{json, Value};
 use tracing::{info, warn};
 
+use crate::analytics::compute_analytics;
 use crate::audit::run_audit;
 use crate::blueprint::{compute_blueprint, BlueprintInput, BlueprintPlan};
 use crate::db::Db;
-use crate::unifi::UnifiClient;
+use crate::unifi::{SiteSnapshot, UnifiClient};
 
 const INDEX_HTML: &str = include_str!("../static/index.html");
 
@@ -28,6 +30,14 @@ struct AppState {
     db: Db,
     unifi: UnifiClient,
     poll_interval_secs: u64,
+}
+
+fn can_track_config_changes(snapshot: &SiteSnapshot) -> bool {
+    let v1_ok = snapshot.endpoints_status.devices
+        && snapshot.endpoints_status.networks
+        && snapshot.endpoints_status.wifi;
+    let classic_consistent = !snapshot.classic.enabled || snapshot.classic.connected;
+    v1_ok && classic_consistent
 }
 
 #[tokio::main]
@@ -59,8 +69,9 @@ async fn main() {
         let bg_state = state.clone();
         tokio::spawn(async move {
             info!(
-                "Collecteur UniFi lecture seule activé (intervalle: {}s)",
-                bg_state.poll_interval_secs
+                "Collecteur UniFi lecture seule activé (intervalle: {}s, classic_radio={})",
+                bg_state.poll_interval_secs,
+                bg_state.unifi.is_classic_configured()
             );
             tokio::time::sleep(Duration::from_secs(10)).await;
             let mut ticker =
@@ -71,13 +82,16 @@ async fn main() {
                     Ok(snapshot) => {
                         let bp = bg_state.db.latest_blueprint();
                         let report = run_audit(&snapshot, bp.as_ref());
-                        bg_state.db.save_audit_snapshot(&report);
+                        bg_state
+                            .db
+                            .save_audit_snapshot(&report, can_track_config_changes(&snapshot));
                         info!(
-                            "Snapshot enregistré : site='{}' score={} devices={} clients={}",
+                            "Snapshot enregistré : site='{}' score={} devices={} clients={} classic={}",
                             report.site_name,
                             report.health_score,
                             report.summary.devices_total,
-                            report.summary.clients_count
+                            report.summary.clients_count,
+                            snapshot.classic.connected
                         );
                     }
                     Err(err) => warn!("Échec collecte périodique UniFi : {}", err),
@@ -93,6 +107,7 @@ async fn main() {
         .route("/api/unifi/snapshot", get(unifi_snapshot))
         .route("/api/audit", get(live_audit))
         .route("/api/history", get(audit_history))
+        .route("/api/analytics", get(get_analytics))
         .route("/api/blueprint", post(create_blueprint))
         .route("/api/blueprint/latest", get(latest_blueprint))
         .with_state(state);
@@ -129,9 +144,11 @@ async fn health(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
             "version": env!("CARGO_PKG_VERSION"),
             "mode": "read-only",
             "unifi_configured": state.unifi.is_configured(),
+            "classic_radio_configured": state.unifi.is_classic_configured(),
             "poll_interval_secs": state.poll_interval_secs,
             "saved_blueprints": state.db.count_blueprints(),
-            "saved_snapshots": state.db.count_snapshots()
+            "saved_snapshots": state.db.count_snapshots(),
+            "detected_config_changes": state.db.count_config_changes()
         })),
     )
 }
@@ -203,7 +220,9 @@ async fn live_audit(State(state): State<AppState>) -> (StatusCode, Json<Value>) 
         Ok(snapshot) => {
             let bp = state.db.latest_blueprint();
             let report = run_audit(&snapshot, bp.as_ref());
-            state.db.save_audit_snapshot(&report);
+            state
+                .db
+                .save_audit_snapshot(&report, can_track_config_changes(&snapshot));
             (
                 StatusCode::OK,
                 Json(json!({
@@ -219,6 +238,13 @@ async fn live_audit(State(state): State<AppState>) -> (StatusCode, Json<Value>) 
 async fn audit_history(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
     let history = state.db.recent_history(30);
     (StatusCode::OK, Json(json!({ "history": history })))
+}
+
+async fn get_analytics(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
+    let snapshots = state.db.snapshots_last_days_asc(7);
+    let changes = state.db.recent_config_changes(10);
+    let report = compute_analytics(&snapshots, &changes);
+    (StatusCode::OK, Json(json!(report)))
 }
 
 async fn create_blueprint(
