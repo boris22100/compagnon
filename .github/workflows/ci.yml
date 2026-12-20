@@ -37,9 +37,12 @@ jobs:
         run: cargo test --locked --verbose
 
   docker:
-    name: Docker build & Trivy image scan
+    name: Docker build, Trivy scan & GHCR publish
     runs-on: ubuntu-latest
     needs: rust
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v7
 
@@ -62,3 +65,21 @@ jobs:
           exit-code: "1"
           ignore-unfixed: true
           severity: CRITICAL,HIGH
+
+      - name: Publish scanned image to GHCR
+        if: github.event_name == 'push'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE: ghcr.io/boris22100/compagnon
+        run: |
+          echo "$GITHUB_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          SHORT_SHA="${GITHUB_SHA::7}"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            docker tag unifi-compagnon:ci "${IMAGE}:${GITHUB_REF_NAME}"
+            docker push "${IMAGE}:${GITHUB_REF_NAME}"
+          else
+            docker tag unifi-compagnon:ci "${IMAGE}:latest"
+            docker tag unifi-compagnon:ci "${IMAGE}:sha-${SHORT_SHA}"
+            docker push "${IMAGE}:latest"
+            docker push "${IMAGE}:sha-${SHORT_SHA}"
+          fi

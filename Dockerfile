@@ -30,3 +30,7 @@ ENV PORT=8080 \
 
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/compagnon"]
+
+LABEL org.opencontainers.image.source="https://github.com/boris22100/compagnon" \
+      org.opencontainers.image.description="Compagnon web auto-hébergé en Rust (lecture seule) pour UniFi" \
+      org.opencontainers.image.licenses="MIT"

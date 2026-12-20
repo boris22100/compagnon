@@ -1,7 +1,6 @@
 services:
   compagnon:
-    build: .
-    image: unifi-compagnon:dev
+    image: ghcr.io/boris22100/compagnon:latest
     container_name: unifi-compagnon
     restart: unless-stopped
     ports:
