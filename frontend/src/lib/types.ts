@@ -37,6 +37,7 @@ export interface HealthResponse {
   saved_snapshots: number;
   detected_config_changes: number;
   realtime_events: number;
+  active_mutes: number;
 }
 
 export interface DeviceInfo {
@@ -88,6 +89,8 @@ export interface ClientInfo {
   band: string | null;
   ap_mac: string | null;
   satisfaction: number | null;
+  oui: string | null;
+  network: string | null;
 }
 
 export interface RadioInfo {
@@ -135,6 +138,20 @@ export interface ClassicTelemetry {
   neighbor_aps: NeighborAp[];
 }
 
+export interface PortForwardInfo {
+  name: string;
+  enabled: boolean;
+  dst_port: string;
+  fwd_ip: string;
+  fwd_port: string;
+  proto: string;
+}
+
+export interface SecurityTelemetry {
+  upnp_enabled: boolean | null;
+  port_forwards: PortForwardInfo[];
+}
+
 export interface EndpointsStatus {
   info: boolean;
   devices: boolean;
@@ -156,6 +173,7 @@ export interface SiteSnapshot {
   wifis: WifiInfo[];
   clients: ClientInfo[];
   classic: ClassicTelemetry;
+  security: SecurityTelemetry;
 }
 
 export interface AuditFinding {
@@ -165,6 +183,9 @@ export interface AuditFinding {
   title: string;
   detail: string;
   unifi_path: string;
+  muted: boolean;
+  mute_reason: string | null;
+  mute_expires_at: string | null;
 }
 
 export interface ChecklistEvaluation {
@@ -186,7 +207,9 @@ export interface AuditSummary {
   clients_count: number;
   critical_count: number;
   warning_count: number;
+  muted_count: number;
   max_tx_retries_pct: number | null;
+  smoothed_tx_retries_pct: number | null;
   avg_signal_dbm: number | null;
   avg_channel_util_pct: number | null;
   sticky_clients_count: number;
@@ -207,6 +230,15 @@ export interface AuditReport {
 export interface AuditEnvelope {
   audit: AuditReport;
   snapshot: SiteSnapshot;
+}
+
+export interface MutedFindingRow {
+  id: number;
+  site_name: string;
+  finding_id: string;
+  reason: string;
+  expires_at: string | null;
+  created_at: string;
 }
 
 export interface BlueprintInput {

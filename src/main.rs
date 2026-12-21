@@ -6,6 +6,7 @@ mod db;
 mod export;
 mod metrics;
 mod notify;
+mod security;
 mod unifi;
 mod ws;
 
@@ -14,11 +15,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::{
-    extract::{Query, State},
+    extract::{Path, Query, State},
     http::header::{CONTENT_DISPOSITION, CONTENT_TYPE},
     http::StatusCode,
     response::IntoResponse,
-    routing::{get, post},
+    routing::{delete, get, post},
     Json, Router,
 };
 use serde::Deserialize;
@@ -54,6 +55,15 @@ struct SiteQuery {
 struct ExportQuery {
     format: Option<String>,
     site: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CreateMutePayload {
+    site_name: String,
+    finding_id: String,
+    #[serde(default)]
+    reason: String,
+    duration_days: Option<i64>,
 }
 
 fn can_track_config_changes(snapshot: &SiteSnapshot) -> bool {
@@ -135,13 +145,15 @@ async fn main() {
                 match bg_state.unifi.fetch_snapshot(None).await {
                     Ok(snapshot) => {
                         let bp = bg_state.db.latest_blueprint();
-                        let report = run_audit(&snapshot, bp.as_ref());
+                        let mutes = bg_state.db.active_mutes_map(&snapshot.site_name);
+                        let recent_retries = bg_state.db.recent_tx_retries(&snapshot.site_name, 2);
+                        let report = run_audit(&snapshot, bp.as_ref(), &mutes, &recent_retries);
                         bg_state
                             .db
                             .save_audit_snapshot(&report, can_track_config_changes(&snapshot));
 
                         for f in &report.findings {
-                            if f.severity == "critical" || f.severity == "warning" {
+                            if !f.muted && (f.severity == "critical" || f.severity == "warning") {
                                 let key = format!("finding:{}:{}", report.site_name, f.id);
                                 bg_state
                                     .notifier
@@ -199,11 +211,12 @@ async fn main() {
                         }
 
                         info!(
-                            "Snapshot enregistré : site='{}' score={} devices={} clients={}",
+                            "Snapshot enregistré : site='{}' score={} devices={} clients={} muted={}",
                             report.site_name,
                             report.health_score,
                             report.summary.devices_total,
-                            report.summary.clients_count
+                            report.summary.clients_count,
+                            report.summary.muted_count
                         );
                     }
                     Err(err) => warn!("Échec collecte périodique UniFi : {}", err),
@@ -221,6 +234,8 @@ async fn main() {
         .route("/api/unifi/test", get(test_unifi))
         .route("/api/unifi/snapshot", get(unifi_snapshot))
         .route("/api/audit", get(live_audit))
+        .route("/api/mutes", get(list_mutes).post(create_mute))
+        .route("/api/mutes/{finding_id}", delete(remove_mute))
         .route("/api/history", get(audit_history))
         .route("/api/analytics", get(get_analytics))
         .route("/api/events", get(list_events))
@@ -279,7 +294,8 @@ async fn health(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
             "saved_blueprints": state.db.count_blueprints(),
             "saved_snapshots": state.db.count_snapshots(),
             "detected_config_changes": state.db.count_config_changes(),
-            "realtime_events": state.db.count_events(None)
+            "realtime_events": state.db.count_events(None),
+            "active_mutes": state.db.count_active_mutes()
         })),
     )
 }
@@ -379,7 +395,9 @@ async fn live_audit(
     match state.unifi.fetch_snapshot(q.site.as_deref()).await {
         Ok(snapshot) => {
             let bp = state.db.latest_blueprint();
-            let report = run_audit(&snapshot, bp.as_ref());
+            let mutes = state.db.active_mutes_map(&snapshot.site_name);
+            let recent_retries = state.db.recent_tx_retries(&snapshot.site_name, 2);
+            let report = run_audit(&snapshot, bp.as_ref(), &mutes, &recent_retries);
             state
                 .db
                 .save_audit_snapshot(&report, can_track_config_changes(&snapshot));
@@ -393,6 +411,47 @@ async fn live_audit(
         }
         Err(err) => (StatusCode::BAD_GATEWAY, Json(json!({ "error": err }))),
     }
+}
+
+async fn list_mutes(
+    State(state): State<AppState>,
+    Query(q): Query<SiteQuery>,
+) -> (StatusCode, Json<Value>) {
+    let site_filter = q.site.as_deref().filter(|s| !s.trim().is_empty());
+    let mutes = state.db.list_active_mutes(site_filter);
+    (StatusCode::OK, Json(json!({ "mutes": mutes })))
+}
+
+async fn create_mute(
+    State(state): State<AppState>,
+    Json(payload): Json<CreateMutePayload>,
+) -> (StatusCode, Json<Value>) {
+    let site = payload.site_name.trim();
+    let finding_id = payload.finding_id.trim();
+    if site.is_empty() || finding_id.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "site_name et finding_id sont requis" })),
+        );
+    }
+    state
+        .db
+        .upsert_mute(site, finding_id, &payload.reason, payload.duration_days);
+    let mutes = state.db.list_active_mutes(Some(site));
+    (StatusCode::OK, Json(json!({ "ok": true, "mutes": mutes })))
+}
+
+async fn remove_mute(
+    State(state): State<AppState>,
+    Path(finding_id): Path<String>,
+    Query(q): Query<SiteQuery>,
+) -> (StatusCode, Json<Value>) {
+    let site_filter = q.site.as_deref().filter(|s| !s.trim().is_empty());
+    let removed = state.db.delete_mute(site_filter, finding_id.trim());
+    (
+        StatusCode::OK,
+        Json(json!({ "ok": true, "removed": removed })),
+    )
 }
 
 async fn audit_history(
@@ -461,7 +520,9 @@ async fn export_report(
     };
 
     let bp = state.db.latest_blueprint();
-    let audit = run_audit(&snapshot, bp.as_ref());
+    let mutes = state.db.active_mutes_map(&snapshot.site_name);
+    let recent_retries = state.db.recent_tx_retries(&snapshot.site_name, 2);
+    let audit = run_audit(&snapshot, bp.as_ref(), &mutes, &recent_retries);
     let hist = state.db.snapshots_last_days_asc(7, Some(&audit.site_name));
     let changes = state.db.recent_config_changes(10, Some(&audit.site_name));
     let analytics = compute_analytics(&hist, &changes);

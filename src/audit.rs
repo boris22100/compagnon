@@ -1,6 +1,10 @@
+use std::collections::HashMap;
+
 use serde::Serialize;
 
 use crate::blueprint::{BlueprintInput, BlueprintPlan, ChecklistItem};
+use crate::db::MutedFindingRow;
+use crate::security::{find_sensitive_port, is_likely_iot, is_main_network};
 use crate::unifi::SiteSnapshot;
 
 #[derive(Debug, Clone, Serialize)]
@@ -11,6 +15,9 @@ pub struct AuditFinding {
     pub title: String,
     pub detail: String,
     pub unifi_path: String,
+    pub muted: bool,
+    pub mute_reason: Option<String>,
+    pub mute_expires_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -34,7 +41,9 @@ pub struct AuditSummary {
     pub clients_count: usize,
     pub critical_count: usize,
     pub warning_count: usize,
+    pub muted_count: usize,
     pub max_tx_retries_pct: Option<f64>,
+    pub smoothed_tx_retries_pct: Option<f64>,
     pub avg_signal_dbm: Option<f64>,
     pub avg_channel_util_pct: Option<f64>,
     pub sticky_clients_count: usize,
@@ -51,6 +60,27 @@ pub struct AuditReport {
     pub summary: AuditSummary,
     pub findings: Vec<AuditFinding>,
     pub checklist: Vec<ChecklistEvaluation>,
+}
+
+fn mk_finding(
+    id: impl Into<String>,
+    severity: impl Into<String>,
+    category: impl Into<String>,
+    title: impl Into<String>,
+    detail: impl Into<String>,
+    unifi_path: impl Into<String>,
+) -> AuditFinding {
+    AuditFinding {
+        id: id.into(),
+        severity: severity.into(),
+        category: category.into(),
+        title: title.into(),
+        detail: detail.into(),
+        unifi_path: unifi_path.into(),
+        muted: false,
+        mute_reason: None,
+        mute_expires_at: None,
+    }
 }
 
 pub fn compute_config_hash(snapshot: &SiteSnapshot) -> (String, String) {
@@ -108,6 +138,17 @@ pub fn compute_config_hash(snapshot: &SiteSnapshot) -> (String, String) {
             .collect();
         radios.sort();
         parts.extend(radios);
+
+        let active_pfs = snapshot
+            .security
+            .port_forwards
+            .iter()
+            .filter(|pf| pf.enabled)
+            .count();
+        parts.push(format!(
+            "sec:upnp={:?}:pf={}",
+            snapshot.security.upnp_enabled, active_pfs
+        ));
     }
 
     let mut hash: u64 = 0xcbf29ce484222325;
@@ -371,9 +412,10 @@ fn evaluate_checklist(
 pub fn run_audit(
     snapshot: &SiteSnapshot,
     blueprint: Option<&(BlueprintInput, BlueprintPlan)>,
+    mutes: &HashMap<String, MutedFindingRow>,
+    recent_tx_retries: &[f64],
 ) -> AuditReport {
-    let mut findings: Vec<AuditFinding> = Vec::new();
-    let mut score: i32 = 100;
+    let mut raw_findings: Vec<(AuditFinding, i32)> = Vec::new();
 
     let aps_count = snapshot.devices.iter().filter(|d| d.is_ap).count();
     let devices_online = snapshot
@@ -385,7 +427,6 @@ pub fn run_audit(
         .count();
     let wifi_enabled: Vec<_> = snapshot.wifis.iter().filter(|w| w.enabled).collect();
 
-    // Calcul du max TX retries (v1 + Classic)
     let max_tx_retries_pct = snapshot
         .devices
         .iter()
@@ -401,100 +442,135 @@ pub fn run_audit(
             Some(acc.map_or(v, |curr| curr.max(v)))
         });
 
-    // 1. Équipements (v1)
+    let smoothed_tx_retries_pct = max_tx_retries_pct.map(|current| {
+        let mut samples = vec![current];
+        samples.extend(recent_tx_retries.iter().copied().take(2));
+        let avg = samples.iter().sum::<f64>() / samples.len() as f64;
+        (avg * 10.0).round() / 10.0
+    });
+
+    // 1. Équipements (v1 + lissage TX Retries)
     for dev in &snapshot.devices {
         if !dev.state.eq_ignore_ascii_case("ONLINE")
             && !dev.state.eq_ignore_ascii_case("CONNECTED")
             && !dev.state.eq_ignore_ascii_case("UNKNOWN")
         {
-            score -= 20;
-            findings.push(AuditFinding {
-                id: format!("dev-offline-{}", dev.id),
-                severity: "critical".to_string(),
-                category: "devices".to_string(),
-                title: format!("Équipement hors ligne : {}", dev.name),
-                detail: format!(
-                    "{} ({}) est dans l'état '{}'. Vérifie l'alimentation PoE ou le lien Ethernet.",
-                    dev.name, dev.model, dev.state
+            raw_findings.push((
+                mk_finding(
+                    format!("dev-offline-{}", dev.id),
+                    "critical",
+                    "devices",
+                    format!("Équipement hors ligne : {}", dev.name),
+                    format!(
+                        "{} ({}) est dans l'état '{}'. Vérifie l'alimentation PoE ou le lien Ethernet.",
+                        dev.name, dev.model, dev.state
+                    ),
+                    format!("UniFi Devices -> {}", dev.name),
                 ),
-                unifi_path: format!("UniFi Devices -> {}", dev.name),
-            });
+                20,
+            ));
         }
 
         if let Some(cpu) = dev.cpu_pct {
             if cpu >= 85.0 {
-                score -= 10;
-                findings.push(AuditFinding {
-                    id: format!("dev-cpu-{}", dev.id),
-                    severity: "warning".to_string(),
-                    category: "devices".to_string(),
-                    title: format!("Charge CPU élevée sur {} ({:.0}%)", dev.name, cpu),
-                    detail:
-                        "Une charge soutenue au-delà de 85% peut dégrader la latence routage/IDS."
-                            .to_string(),
-                    unifi_path: format!("UniFi Devices -> {} -> Insights", dev.name),
-                });
+                raw_findings.push((
+                    mk_finding(
+                        format!("dev-cpu-{}", dev.id),
+                        "warning",
+                        "devices",
+                        format!("Charge CPU élevée sur {} ({:.0}%)", dev.name, cpu),
+                        "Une charge soutenue au-delà de 85% peut dégrader la latence routage/IDS.",
+                        format!("UniFi Devices -> {} -> Insights", dev.name),
+                    ),
+                    10,
+                ));
             }
         }
 
         if let Some(mem) = dev.memory_pct {
             if mem >= 85.0 {
-                score -= 10;
-                findings.push(AuditFinding {
-                    id: format!("dev-mem-{}", dev.id),
-                    severity: "warning".to_string(),
-                    category: "devices".to_string(),
-                    title: format!("Mémoire saturée sur {} ({:.0}%)", dev.name, mem),
-                    detail: "La consommation RAM approche la limite matérielle de l'équipement."
-                        .to_string(),
-                    unifi_path: format!("UniFi Devices -> {} -> Insights", dev.name),
-                });
+                raw_findings.push((
+                    mk_finding(
+                        format!("dev-mem-{}", dev.id),
+                        "warning",
+                        "devices",
+                        format!("Mémoire saturée sur {} ({:.0}%)", dev.name, mem),
+                        "La consommation RAM approche la limite matérielle de l'équipement.",
+                        format!("UniFi Devices -> {} -> Insights", dev.name),
+                    ),
+                    10,
+                ));
             }
         }
 
         if let Some(retries) = dev.tx_retries_pct {
             if retries >= 15.0 {
-                score -= 12;
-                findings.push(AuditFinding {
-                    id: format!("dev-retries-{}", dev.id),
-                    severity: "warning".to_string(),
-                    category: "wifi".to_string(),
-                    title: format!("TX Retries élevés sur {} ({:.1}%)", dev.name, retries),
-                    detail: "Signe d'interférences de canal, de largeur de bande trop agressive ou de clients trop éloignés."
-                        .to_string(),
-                    unifi_path: format!("UniFi Devices -> {} -> Settings -> Radios", dev.name),
-                });
+                let smoothed = smoothed_tx_retries_pct.unwrap_or(retries);
+                if smoothed >= 15.0 || retries >= 25.0 {
+                    raw_findings.push((
+                        mk_finding(
+                            format!("dev-retries-{}", dev.id),
+                            "warning",
+                            "wifi",
+                            format!(
+                                "TX Retries soutenus sur {} ({:.1}% lissé, {:.1}% instantané)",
+                                dev.name, smoothed, retries
+                            ),
+                            "Signe d'interférences de canal durables, de largeur de bande trop agressive ou de clients trop éloignés.",
+                            format!("UniFi Devices -> {} -> Settings -> Radios", dev.name),
+                        ),
+                        12,
+                    ));
+                } else {
+                    raw_findings.push((
+                        mk_finding(
+                            format!("dev-retries-spike-{}", dev.id),
+                            "info",
+                            "wifi",
+                            format!(
+                                "Pic ponctuel de TX Retries sur {} ({:.1}%, moyenne lissée {:.1}%)",
+                                dev.name, retries, smoothed
+                            ),
+                            "Variation isolée absorbée par le lissage sur 3 relevés (aucune pénalité sur le score tant que la moyenne reste sous 15%).",
+                            format!("UniFi Devices -> {} -> Insights", dev.name),
+                        ),
+                        0,
+                    ));
+                }
             }
         }
 
         if dev.firmware_updatable == Some(true) {
-            score -= 3;
-            findings.push(AuditFinding {
-                id: format!("dev-fw-{}", dev.id),
-                severity: "info".to_string(),
-                category: "devices".to_string(),
-                title: format!("Mise à jour firmware disponible pour {}", dev.name),
-                detail: format!(
-                    "Version actuelle : {}.",
-                    dev.firmware_version.as_deref().unwrap_or("inconnue")
+            raw_findings.push((
+                mk_finding(
+                    format!("dev-fw-{}", dev.id),
+                    "info",
+                    "devices",
+                    format!("Mise à jour firmware disponible pour {}", dev.name),
+                    format!(
+                        "Version actuelle : {}.",
+                        dev.firmware_version.as_deref().unwrap_or("inconnue")
+                    ),
+                    format!("UniFi Devices -> {} -> Update", dev.name),
                 ),
-                unifi_path: format!("UniFi Devices -> {} -> Update", dev.name),
-            });
+                3,
+            ));
         }
     }
 
     // 2. Densité de SSID
     if wifi_enabled.len() > 4 {
-        score -= 10;
-        findings.push(AuditFinding {
-            id: "wifi-ssid-count".to_string(),
-            severity: "warning".to_string(),
-            category: "wifi".to_string(),
-            title: format!("Trop de SSID actifs ({} réseaux diffusés)", wifi_enabled.len()),
-            detail: "Au-delà de 4 SSID par radio, les trames beacon consomment inutilement l'airtime. Privilégie PPSK ou VLAN dynamique."
-                .to_string(),
-            unifi_path: "Settings -> WiFi".to_string(),
-        });
+        raw_findings.push((
+            mk_finding(
+                "wifi-ssid-count",
+                "warning",
+                "wifi",
+                format!("Trop de SSID actifs ({} réseaux diffusés)", wifi_enabled.len()),
+                "Au-delà de 4 SSID par radio, les trames beacon consomment inutilement l'airtime. Privilégie PPSK ou VLAN dynamique.",
+                "Settings -> WiFi",
+            ),
+            10,
+        ));
     }
 
     // 3. Audit SSID (v1)
@@ -506,42 +582,45 @@ pub fn run_audit(
             || wifi.wifi_type.eq_ignore_ascii_case("IOT_OPTIMIZED");
 
         if wifi.security_type.eq_ignore_ascii_case("OPEN") {
-            score -= 18;
-            findings.push(AuditFinding {
-                id: format!("wifi-open-{}", wifi.id),
-                severity: "critical".to_string(),
-                category: "security".to_string(),
-                title: format!("Réseau Wi-Fi sans chiffrement : {}", wifi.name),
-                detail: "Un SSID ouvert expose le trafic local en clair. Active WPA2/WPA3 ou un portail captif isolé."
-                    .to_string(),
-                unifi_path: format!("Settings -> WiFi -> {} -> Security Protocol", wifi.name),
-            });
+            raw_findings.push((
+                mk_finding(
+                    format!("wifi-open-{}", wifi.id),
+                    "critical",
+                    "security",
+                    format!("Réseau Wi-Fi sans chiffrement : {}", wifi.name),
+                    "Un SSID ouvert expose le trafic local en clair. Active WPA2/WPA3 ou un portail captif isolé.",
+                    format!("Settings -> WiFi -> {} -> Security Protocol", wifi.name),
+                ),
+                18,
+            ));
         }
 
         if wifi.hide_name == Some(true) {
-            score -= 5;
-            findings.push(AuditFinding {
-                id: format!("wifi-hidden-{}", wifi.id),
-                severity: "warning".to_string(),
-                category: "wifi".to_string(),
-                title: format!("SSID masqué détecté : {}", wifi.name),
-                detail: "Masquer le nom du Wi-Fi n'apporte aucune sécurité réelle mais dégrade le roaming et la batterie des mobiles."
-                    .to_string(),
-                unifi_path: format!("Settings -> WiFi -> {} -> Hide WiFi Name", wifi.name),
-            });
+            raw_findings.push((
+                mk_finding(
+                    format!("wifi-hidden-{}", wifi.id),
+                    "warning",
+                    "wifi",
+                    format!("SSID masqué détecté : {}", wifi.name),
+                    "Masquer le nom du Wi-Fi n'apporte aucune sécurité réelle mais dégrade le roaming et la batterie des mobiles.",
+                    format!("Settings -> WiFi -> {} -> Hide WiFi Name", wifi.name),
+                ),
+                5,
+            ));
         }
 
         if is_guest && wifi.client_isolation == Some(false) {
-            score -= 10;
-            findings.push(AuditFinding {
-                id: format!("wifi-guest-iso-{}", wifi.id),
-                severity: "warning".to_string(),
-                category: "security".to_string(),
-                title: format!("Isolation client désactivée sur '{}'", wifi.name),
-                detail: "Sans Client Isolation, les appareils invités peuvent communiquer entre eux sur le même VLAN."
-                    .to_string(),
-                unifi_path: format!("Settings -> WiFi -> {} -> Client Device Isolation", wifi.name),
-            });
+            raw_findings.push((
+                mk_finding(
+                    format!("wifi-guest-iso-{}", wifi.id),
+                    "warning",
+                    "security",
+                    format!("Isolation client désactivée sur '{}'", wifi.name),
+                    "Sans Client Isolation, les appareils invités peuvent communiquer entre eux sur le même VLAN.",
+                    format!("Settings -> WiFi -> {} -> Client Device Isolation", wifi.name),
+                ),
+                10,
+            ));
         }
 
         if is_iot
@@ -550,29 +629,31 @@ pub fn run_audit(
                 .iter()
                 .any(|f| f.starts_with('5') || f.starts_with('6'))
         {
-            score -= 6;
-            findings.push(AuditFinding {
-                id: format!("wifi-iot-bands-{}", wifi.id),
-                severity: "info".to_string(),
-                category: "wifi".to_string(),
-                title: format!("Réseau IoT '{}' diffusé en 5/6 GHz", wifi.name),
-                detail: "Limiter le SSID IoT à 2.4 GHz (WPA2, PMF off) fiabilise l'appairage et économise de l'airtime sur 5/6 GHz."
-                    .to_string(),
-                unifi_path: format!("Settings -> WiFi -> {} -> WiFi Band", wifi.name),
-            });
+            raw_findings.push((
+                mk_finding(
+                    format!("wifi-iot-bands-{}", wifi.id),
+                    "info",
+                    "wifi",
+                    format!("Réseau IoT '{}' diffusé en 5/6 GHz", wifi.name),
+                    "Limiter le SSID IoT à 2.4 GHz (WPA2, PMF off) fiabilise l'appairage et économise de l'airtime sur 5/6 GHz.",
+                    format!("Settings -> WiFi -> {} -> WiFi Band", wifi.name),
+                ),
+                6,
+            ));
         }
 
         if aps_count > 1 && !is_iot && wifi.bss_transition == Some(false) {
-            score -= 4;
-            findings.push(AuditFinding {
-                id: format!("wifi-bss-{}", wifi.id),
-                severity: "info".to_string(),
-                category: "wifi".to_string(),
-                title: format!("BSS Transition (802.11v) désactivé sur '{}'", wifi.name),
-                detail: "En déploiement multi-AP, BSS Transition aide les clients mobiles à basculer plus vite vers la borne la plus proche."
-                    .to_string(),
-                unifi_path: format!("Settings -> WiFi -> {} -> BSS Transition", wifi.name),
-            });
+            raw_findings.push((
+                mk_finding(
+                    format!("wifi-bss-{}", wifi.id),
+                    "info",
+                    "wifi",
+                    format!("BSS Transition (802.11v) désactivé sur '{}'", wifi.name),
+                    "En déploiement multi-AP, BSS Transition aide les clients mobiles à basculer plus vite vers la borne la plus proche.",
+                    format!("Settings -> WiFi -> {} -> BSS Transition", wifi.name),
+                ),
+                4,
+            ));
         }
     }
 
@@ -582,46 +663,46 @@ pub fn run_audit(
             if radio.band == "2.4 GHz" {
                 if let Some(width) = radio.width_mhz {
                     if width > 20 {
-                        score -= 8;
-                        findings.push(AuditFinding {
-                            id: format!("rad-24-width-{}", radio.device_mac),
-                            severity: "warning".to_string(),
-                            category: "radio".to_string(),
-                            title: format!(
-                                "2.4 GHz en {} MHz sur {}",
-                                width, radio.device_name
+                        raw_findings.push((
+                            mk_finding(
+                                format!("rad-24-width-{}", radio.device_mac),
+                                "warning",
+                                "radio",
+                                format!("2.4 GHz en {} MHz sur {}", width, radio.device_name),
+                                "En 2.4 GHz, la largeur 40 MHz crée des chevauchements sévères et dégrade les objets IoT. Fixe à 20 MHz.",
+                                format!(
+                                    "UniFi Devices -> {} -> Settings -> Radios -> 2.4 GHz Channel Width",
+                                    radio.device_name
+                                ),
                             ),
-                            detail: "En 2.4 GHz, la largeur 40 MHz crée des chevauchements sévères et dégrade les objets IoT. Fixe à 20 MHz."
-                                .to_string(),
-                            unifi_path: format!(
-                                "UniFi Devices -> {} -> Settings -> Radios -> 2.4 GHz Channel Width",
-                                radio.device_name
-                            ),
-                        });
+                            8,
+                        ));
                     }
                 }
 
                 if let Some(ch) = radio.channel {
                     if !matches!(ch, 1 | 6 | 11) {
                         let best = best_24ghz_channel(&snapshot.classic.neighbor_aps);
-                        score -= 7;
-                        findings.push(AuditFinding {
-                            id: format!("rad-24-ch-{}", radio.device_mac),
-                            severity: "warning".to_string(),
-                            category: "radio".to_string(),
-                            title: format!(
-                                "Canal 2.4 GHz non orthogonal (ch {}) sur {}",
-                                ch, radio.device_name
+                        raw_findings.push((
+                            mk_finding(
+                                format!("rad-24-ch-{}", radio.device_mac),
+                                "warning",
+                                "radio",
+                                format!(
+                                    "Canal 2.4 GHz non orthogonal (ch {}) sur {}",
+                                    ch, radio.device_name
+                                ),
+                                format!(
+                                    "Utilise uniquement les canaux 1, 6 ou 11. D'après le scan voisinage, le canal {} est le moins encombré.",
+                                    best
+                                ),
+                                format!(
+                                    "UniFi Devices -> {} -> Settings -> Radios -> 2.4 GHz Channel",
+                                    radio.device_name
+                                ),
                             ),
-                            detail: format!(
-                                "Utilise uniquement les canaux 1, 6 ou 11. D'après le scan voisinage, le canal {} est le moins encombré.",
-                                best
-                            ),
-                            unifi_path: format!(
-                                "UniFi Devices -> {} -> Settings -> Radios -> 2.4 GHz Channel",
-                                radio.device_name
-                            ),
-                        });
+                            7,
+                        ));
                     } else {
                         let co_channel = snapshot
                             .classic
@@ -632,24 +713,26 @@ pub fn run_audit(
                         if co_channel >= 3 {
                             let best = best_24ghz_channel(&snapshot.classic.neighbor_aps);
                             if best != ch {
-                                score -= 4;
-                                findings.push(AuditFinding {
-                                    id: format!("rad-24-congestion-{}", radio.device_mac),
-                                    severity: "info".to_string(),
-                                    category: "radio".to_string(),
-                                    title: format!(
-                                        "Voisinage dense sur le canal 2.4 GHz {} ({} AP voisins)",
-                                        ch, co_channel
+                                raw_findings.push((
+                                    mk_finding(
+                                        format!("rad-24-congestion-{}", radio.device_mac),
+                                        "info",
+                                        "radio",
+                                        format!(
+                                            "Voisinage dense sur le canal 2.4 GHz {} ({} AP voisins)",
+                                            ch, co_channel
+                                        ),
+                                        format!(
+                                            "Le canal {} est moins encombré autour de {} selon le relevé voisinage.",
+                                            best, radio.device_name
+                                        ),
+                                        format!(
+                                            "UniFi Devices -> {} -> Settings -> Radios -> 2.4 GHz Channel",
+                                            radio.device_name
+                                        ),
                                     ),
-                                    detail: format!(
-                                        "Le canal {} est moins encombré autour de {} selon le relevé voisinage.",
-                                        best, radio.device_name
-                                    ),
-                                    unifi_path: format!(
-                                        "UniFi Devices -> {} -> Settings -> Radios -> 2.4 GHz Channel",
-                                        radio.device_name
-                                    ),
-                                });
+                                    4,
+                                ));
                             }
                         }
                     }
@@ -658,56 +741,60 @@ pub fn run_audit(
 
             if radio.tx_power_mode.eq_ignore_ascii_case("auto") {
                 if aps_count > 1 {
-                    score -= 6;
-                    findings.push(AuditFinding {
-                        id: format!("rad-tx-auto-{}-{}", radio.device_mac, radio.band),
-                        severity: "warning".to_string(),
-                        category: "radio".to_string(),
-                        title: format!(
-                            "Puissance TX 'Auto' en multi-AP ({} • {})",
-                            radio.device_name, radio.band
+                    raw_findings.push((
+                        mk_finding(
+                            format!("rad-tx-auto-{}-{}", radio.device_mac, radio.band),
+                            "warning",
+                            "radio",
+                            format!(
+                                "Puissance TX 'Auto' en multi-AP ({} • {})",
+                                radio.device_name, radio.band
+                            ),
+                            "En mode Auto, les bornes émettent souvent au maximum et empêchent le roaming. Règle 2.4 GHz en Low et 5 GHz en Medium.",
+                            format!(
+                                "UniFi Devices -> {} -> Settings -> Radios -> Transmit Power",
+                                radio.device_name
+                            ),
                         ),
-                        detail: "En mode Auto, les bornes émettent souvent au maximum et empêchent le roaming. Règle 2.4 GHz en Low et 5 GHz en Medium."
-                            .to_string(),
-                        unifi_path: format!(
-                            "UniFi Devices -> {} -> Settings -> Radios -> Transmit Power",
-                            radio.device_name
-                        ),
-                    });
+                        6,
+                    ));
                 } else if radio.band == "2.4 GHz" {
-                    findings.push(AuditFinding {
-                        id: format!("rad-tx-auto-single-{}", radio.device_mac),
-                        severity: "info".to_string(),
-                        category: "radio".to_string(),
-                        title: format!("Puissance TX 2.4 GHz en 'Auto' sur {}", radio.device_name),
-                        detail: "Même avec un seul AP, baisser la 2.4 GHz d'un cran par rapport au 5 GHz favorise la bascule des mobiles en 5 GHz."
-                            .to_string(),
-                        unifi_path: format!(
-                            "UniFi Devices -> {} -> Settings -> Radios -> Transmit Power",
-                            radio.device_name
+                    raw_findings.push((
+                        mk_finding(
+                            format!("rad-tx-auto-single-{}", radio.device_mac),
+                            "info",
+                            "radio",
+                            format!("Puissance TX 2.4 GHz en 'Auto' sur {}", radio.device_name),
+                            "Même avec un seul AP, baisser la 2.4 GHz d'un cran par rapport au 5 GHz favorise la bascule des mobiles en 5 GHz.",
+                            format!(
+                                "UniFi Devices -> {} -> Settings -> Radios -> Transmit Power",
+                                radio.device_name
+                            ),
                         ),
-                    });
+                        0,
+                    ));
                 }
             }
 
             if let Some(cu) = radio.channel_util_pct {
                 if cu >= 70.0 {
-                    score -= 10;
-                    findings.push(AuditFinding {
-                        id: format!("rad-cu-{}-{}", radio.device_mac, radio.band),
-                        severity: "warning".to_string(),
-                        category: "radio".to_string(),
-                        title: format!(
-                            "Canal saturé ({:.0}%) sur {} ({})",
-                            cu, radio.device_name, radio.band
+                    raw_findings.push((
+                        mk_finding(
+                            format!("rad-cu-{}-{}", radio.device_mac, radio.band),
+                            "warning",
+                            "radio",
+                            format!(
+                                "Canal saturé ({:.0}%) sur {} ({})",
+                                cu, radio.device_name, radio.band
+                            ),
+                            "Au-delà de 70% d'utilisation canal, la latence et les pertes de paquets augmentent fortement.",
+                            format!(
+                                "UniFi Devices -> {} -> Insights -> Environment Scan",
+                                radio.device_name
+                            ),
                         ),
-                        detail: "Au-delà de 70% d'utilisation canal, la latence et les pertes de paquets augmentent fortement."
-                            .to_string(),
-                        unifi_path: format!(
-                            "UniFi Devices -> {} -> Insights -> Environment Scan",
-                            radio.device_name
-                        ),
-                    });
+                        10,
+                    ));
                 }
             }
         }
@@ -715,58 +802,168 @@ pub fn run_audit(
         if !snapshot.classic.sticky_clients.is_empty() {
             let count = snapshot.classic.sticky_clients.len();
             let worst = &snapshot.classic.sticky_clients[0];
-            score -= (count.min(3) as i32) * 4;
-            findings.push(AuditFinding {
-                id: "rad-sticky-clients".to_string(),
-                severity: "warning".to_string(),
-                category: "radio".to_string(),
-                title: format!(
-                    "{} client(s) Wi-Fi avec signal faible (< -75 dBm)",
-                    count
+            let pen = (count.min(3) as i32) * 4;
+            raw_findings.push((
+                mk_finding(
+                    "rad-sticky-clients",
+                    "warning",
+                    "radio",
+                    format!("{} client(s) Wi-Fi avec signal faible (< -75 dBm)", count),
+                    format!(
+                        "Pire signal : '{}' à {} dBm ({} • {}). Vérifie le placement des AP, la puissance TX ou ajoute un point d'accès.",
+                        worst.name, worst.signal_dbm, worst.band, worst.essid
+                    ),
+                    "Client Devices -> Sort by Signal",
                 ),
-                detail: format!(
-                    "Pire signal : '{}' à {} dBm ({} • {}). Vérifie le placement des AP, la puissance TX ou ajoute un point d'accès.",
-                    worst.name, worst.signal_dbm, worst.band, worst.essid
-                ),
-                unifi_path: "Client Devices -> Sort by Signal".to_string(),
-            });
+                pen,
+            ));
         }
     }
 
-    // 5. Comparaison « Plan cible (Blueprint) vs Réalité » + Checklist live
+    // 5. Règles sécurité réseau (UPnP, Port Forwarding, IoT sur VLAN principal)
+    if snapshot.security.upnp_enabled == Some(true) {
+        raw_findings.push((
+            mk_finding(
+                "sec-upnp-enabled",
+                "warning",
+                "security",
+                "UPnP activé sur la passerelle UniFi",
+                "UPnP permet à n'importe quel appareil ou malware du LAN d'ouvrir automatiquement des ports vers Internet. Désactive-le et privilégie des règles explicites.",
+                "Settings -> Networks -> [Réseau] / Internet -> UPnP",
+            ),
+            10,
+        ));
+    }
+
+    let enabled_pfs: Vec<_> = snapshot
+        .security
+        .port_forwards
+        .iter()
+        .filter(|pf| pf.enabled)
+        .collect();
+
+    for (idx, pf) in enabled_pfs.iter().enumerate() {
+        if let Some(sensitive_port) = find_sensitive_port(&pf.dst_port) {
+            raw_findings.push((
+                mk_finding(
+                    format!("sec-pf-sensitive-{}-{}", sensitive_port, idx),
+                    "critical",
+                    "security",
+                    format!(
+                        "Port sensible {} exposé via Port Forwarding ('{}')",
+                        sensitive_port, pf.name
+                    ),
+                    format!(
+                        "Redirection active {} ({}) -> {}:{}. Privilégie un tunnel VPN (WireGuard/Pangolin) plutôt qu'une exposition directe.",
+                        pf.dst_port, pf.proto, pf.fwd_ip, pf.fwd_port
+                    ),
+                    "Settings -> Routing -> Port Forwarding",
+                ),
+                15,
+            ));
+        }
+    }
+
+    if enabled_pfs.len() >= 5 {
+        raw_findings.push((
+            mk_finding(
+                "sec-pf-surface",
+                "info",
+                "security",
+                format!(
+                    "Surface d'exposition WAN importante ({} redirections de ports actives)",
+                    enabled_pfs.len()
+                ),
+                "Audite régulièrement les règles Port Forwarding et supprime celles devenues inutiles.",
+                "Settings -> Routing -> Port Forwarding",
+            ),
+            3,
+        ));
+    }
+
+    let default_net_names: Vec<String> = snapshot
+        .networks
+        .iter()
+        .filter(|n| n.is_default)
+        .map(|n| n.name.to_ascii_lowercase())
+        .collect();
+
+    let stray_iot_clients: Vec<&str> = snapshot
+        .clients
+        .iter()
+        .filter(|c| {
+            is_likely_iot(&c.name, c.oui.as_deref())
+                && is_main_network(c.network.as_deref(), c.essid.as_deref(), &default_net_names)
+        })
+        .map(|c| c.name.as_str())
+        .collect();
+
+    if !stray_iot_clients.is_empty() {
+        let preview: Vec<&str> = stray_iot_clients.iter().copied().take(5).collect();
+        let suffix = if stray_iot_clients.len() > 5 {
+            format!(" (+{} autres)", stray_iot_clients.len() - 5)
+        } else {
+            String::new()
+        };
+        raw_findings.push((
+            mk_finding(
+                "sec-iot-main-vlan",
+                "warning",
+                "security",
+                format!(
+                    "{} appareil(s) IoT détecté(s) sur le réseau principal",
+                    stray_iot_clients.len()
+                ),
+                format!(
+                    "Appareils repérés : {}{}. Déplace-les vers un VLAN/SSID IoT isolé pour limiter les mouvements latéraux.",
+                    preview.join(", "),
+                    suffix
+                ),
+                "Client Devices -> [Client] -> Settings -> Network / WiFi",
+            ),
+            8,
+        ));
+    }
+
+    // 6. Comparaison « Plan cible (Blueprint) vs Réalité » + Checklist live
     let checklist = if let Some((input, plan)) = blueprint {
         if (aps_count as u32) < plan.recommended_aps {
-            score -= 10;
-            findings.push(AuditFinding {
-                id: "bp-aps-gap".to_string(),
-                severity: "warning".to_string(),
-                category: "blueprint".to_string(),
-                title: format!(
-                    "Couverture sous-dimensionnée : {} AP détecté(s) pour {} recommandé(s)",
-                    aps_count, plan.recommended_aps
+            raw_findings.push((
+                mk_finding(
+                    "bp-aps-gap",
+                    "warning",
+                    "blueprint",
+                    format!(
+                        "Couverture sous-dimensionnée : {} AP détecté(s) pour {} recommandé(s)",
+                        aps_count, plan.recommended_aps
+                    ),
+                    format!(
+                        "Ton plan cible ({} m², {} niveau(x), cloisons '{}', {} clients) recommande au moins {} points d'accès.",
+                        input.surface_m2,
+                        input.floors.max(1),
+                        input.wall_material,
+                        input.clients_total,
+                        plan.recommended_aps
+                    ),
+                    "UniFi Devices (Adoption AP)",
                 ),
-                detail: format!(
-                    "Ton plan cible ({} m², {} niveau(x), cloisons '{}', {} clients) recommande au moins {} points d'accès.",
-                    input.surface_m2,
-                    input.floors.max(1),
-                    input.wall_material,
-                    input.clients_total,
-                    plan.recommended_aps
-                ),
-                unifi_path: "UniFi Devices (Adoption AP)".to_string(),
-            });
+                10,
+            ));
         } else {
-            findings.push(AuditFinding {
-                id: "bp-aps-ok".to_string(),
-                severity: "ok".to_string(),
-                category: "blueprint".to_string(),
-                title: format!(
-                    "Nombre d'AP conforme au plan cible ({} détecté(s) / {} recommandé(s))",
-                    aps_count, plan.recommended_aps
+            raw_findings.push((
+                mk_finding(
+                    "bp-aps-ok",
+                    "ok",
+                    "blueprint",
+                    format!(
+                        "Nombre d'AP conforme au plan cible ({} détecté(s) / {} recommandé(s))",
+                        aps_count, plan.recommended_aps
+                    ),
+                    "La capacité radio déployée correspond à ton dimensionnement.",
+                    "UniFi Devices",
                 ),
-                detail: "La capacité radio déployée correspond à ton dimensionnement.".to_string(),
-                unifi_path: "UniFi Devices".to_string(),
-            });
+                0,
+            ));
         }
 
         if input.iot_devices > 0 {
@@ -775,27 +972,32 @@ pub fn run_audit(
                 l.contains("iot") || l.contains("domotique")
             });
             if !has_iot_net {
-                score -= 10;
-                findings.push(AuditFinding {
-                    id: "bp-vlan-iot-missing".to_string(),
-                    severity: "warning".to_string(),
-                    category: "vlans".to_string(),
-                    title: "Aucun VLAN dédié IoT détecté".to_string(),
-                    detail: format!(
-                        "Ton plan prévoit {} objets IoT. Crée un réseau dédié (ex. VLAN 20 IoT) isolé du LAN principal.",
-                        input.iot_devices
+                raw_findings.push((
+                    mk_finding(
+                        "bp-vlan-iot-missing",
+                        "warning",
+                        "vlans",
+                        "Aucun VLAN dédié IoT détecté",
+                        format!(
+                            "Ton plan prévoit {} objets IoT. Crée un réseau dédié (ex. VLAN 20 IoT) isolé du LAN principal.",
+                            input.iot_devices
+                        ),
+                        "Settings -> Networks -> New Virtual Network",
                     ),
-                    unifi_path: "Settings -> Networks -> New Virtual Network".to_string(),
-                });
+                    10,
+                ));
             } else {
-                findings.push(AuditFinding {
-                    id: "bp-vlan-iot-ok".to_string(),
-                    severity: "ok".to_string(),
-                    category: "vlans".to_string(),
-                    title: "Segmentation VLAN IoT présente".to_string(),
-                    detail: "Un réseau dédié IoT est bien configuré sur le contrôleur.".to_string(),
-                    unifi_path: "Settings -> Networks".to_string(),
-                });
+                raw_findings.push((
+                    mk_finding(
+                        "bp-vlan-iot-ok",
+                        "ok",
+                        "vlans",
+                        "Segmentation VLAN IoT présente",
+                        "Un réseau dédié IoT est bien configuré sur le contrôleur.",
+                        "Settings -> Networks",
+                    ),
+                    0,
+                ));
             }
         }
 
@@ -805,16 +1007,17 @@ pub fn run_audit(
                 l.contains("guest") || l.contains("invit")
             });
             if !has_guest {
-                score -= 6;
-                findings.push(AuditFinding {
-                    id: "bp-wifi-guest-missing".to_string(),
-                    severity: "info".to_string(),
-                    category: "blueprint".to_string(),
-                    title: "SSID Invités prévu au plan mais non détecté".to_string(),
-                    detail: "Crée un Wi-Fi invités isolé si tu souhaites séparer les visiteurs de ton LAN."
-                        .to_string(),
-                    unifi_path: "Settings -> WiFi -> Create New".to_string(),
-                });
+                raw_findings.push((
+                    mk_finding(
+                        "bp-wifi-guest-missing",
+                        "info",
+                        "blueprint",
+                        "SSID Invités prévu au plan mais non détecté",
+                        "Crée un Wi-Fi invités isolé si tu souhaites séparer les visiteurs de ton LAN.",
+                        "Settings -> WiFi -> Create New",
+                    ),
+                    6,
+                ));
             }
         }
 
@@ -823,27 +1026,53 @@ pub fn run_audit(
         Vec::new()
     };
 
-    if findings.is_empty() {
-        findings.push(AuditFinding {
-            id: "all-clear".to_string(),
-            severity: "ok".to_string(),
-            category: "devices".to_string(),
-            title: "Aucune anomalie détectée".to_string(),
-            detail: "Les équipements, réseaux et paramètres Wi-Fi exposés par l'API sont sains."
-                .to_string(),
-            unifi_path: "Dashboard".to_string(),
-        });
+    // Application des règles ignorées (snooze) et calcul du score final
+    let mut score: i32 = 100;
+    let mut findings: Vec<AuditFinding> = Vec::with_capacity(raw_findings.len());
+    for (mut f, penalty) in raw_findings {
+        if let Some(m) = mutes.get(&f.id) {
+            f.muted = true;
+            if !m.reason.is_empty() {
+                f.mute_reason = Some(m.reason.clone());
+            }
+            f.mute_expires_at = m.expires_at.clone();
+        } else {
+            score -= penalty;
+        }
+        findings.push(f);
     }
 
-    findings.sort_by_key(|f| match f.severity.as_str() {
-        "critical" => 0,
-        "warning" => 1,
-        "info" => 2,
-        _ => 3,
+    if findings.is_empty() {
+        findings.push(mk_finding(
+            "all-clear",
+            "ok",
+            "devices",
+            "Aucune anomalie détectée",
+            "Les équipements, réseaux et paramètres Wi-Fi exposés par l'API sont sains.",
+            "Dashboard",
+        ));
+    }
+
+    findings.sort_by_key(|f| {
+        let muted_rank = u8::from(f.muted);
+        let sev_rank = match f.severity.as_str() {
+            "critical" => 0,
+            "warning" => 1,
+            "info" => 2,
+            _ => 3,
+        };
+        (muted_rank, sev_rank)
     });
 
-    let critical_count = findings.iter().filter(|f| f.severity == "critical").count();
-    let warning_count = findings.iter().filter(|f| f.severity == "warning").count();
+    let critical_count = findings
+        .iter()
+        .filter(|f| !f.muted && f.severity == "critical")
+        .count();
+    let warning_count = findings
+        .iter()
+        .filter(|f| !f.muted && f.severity == "warning")
+        .count();
+    let muted_count = findings.iter().filter(|f| f.muted).count();
     let (config_hash, config_summary) = compute_config_hash(snapshot);
 
     AuditReport {
@@ -862,7 +1091,9 @@ pub fn run_audit(
             clients_count: snapshot.clients.len(),
             critical_count,
             warning_count,
+            muted_count,
             max_tx_retries_pct,
+            smoothed_tx_retries_pct,
             avg_signal_dbm: snapshot.classic.avg_signal_dbm,
             avg_channel_util_pct: snapshot.classic.avg_channel_util_pct,
             sticky_clients_count: snapshot.classic.sticky_clients.len(),
@@ -876,9 +1107,10 @@ pub fn run_audit(
 mod tests {
     use super::*;
     use crate::blueprint::compute_blueprint;
+    use crate::security::{PortForwardInfo, SecurityTelemetry};
     use crate::unifi::{
-        ClassicTelemetry, DeviceInfo, EndpointsStatus, NetworkInfo, RadioInfo, StickyClient,
-        WifiInfo,
+        ClassicTelemetry, ClientInfo, DeviceInfo, EndpointsStatus, NetworkInfo, RadioInfo,
+        StickyClient, WifiInfo,
     };
 
     fn sample_snapshot() -> SiteSnapshot {
@@ -943,16 +1175,97 @@ mod tests {
             }],
             clients: vec![],
             classic: ClassicTelemetry::default(),
+            security: SecurityTelemetry::default(),
         }
     }
 
     #[test]
     fn healthy_snapshot_scores_100() {
         let snap = sample_snapshot();
-        let report = run_audit(&snap, None);
+        let report = run_audit(&snap, None, &HashMap::new(), &[]);
         assert_eq!(report.health_score, 100);
         assert_eq!(report.summary.critical_count, 0);
         assert_eq!(report.summary.warning_count, 0);
+    }
+
+    #[test]
+    fn smoothing_absorbs_transient_tx_retries_spike() {
+        let mut snap = sample_snapshot();
+        snap.devices[0].tx_retries_pct = Some(17.0);
+
+        // Pic ponctuel après deux relevés bas -> moyenne lissée = (17 + 4 + 5) / 3 = 8.7%
+        let report = run_audit(&snap, None, &HashMap::new(), &[4.0, 5.0]);
+        assert_eq!(report.health_score, 100);
+        assert_eq!(report.summary.warning_count, 0);
+        assert!(report
+            .findings
+            .iter()
+            .any(|f| f.id == "dev-retries-spike-d1" && f.severity == "info"));
+
+        // Retries soutenus -> moyenne lissée = (17 + 16 + 18) / 3 = 17.0%
+        let sustained = run_audit(&snap, None, &HashMap::new(), &[16.0, 18.0]);
+        assert_eq!(sustained.health_score, 88);
+        assert_eq!(sustained.summary.warning_count, 1);
+    }
+
+    #[test]
+    fn security_rules_and_snooze_restore_score() {
+        let mut snap = sample_snapshot();
+        snap.security = SecurityTelemetry {
+            upnp_enabled: Some(true),
+            port_forwards: vec![PortForwardInfo {
+                name: "SSH-Direct".to_string(),
+                enabled: true,
+                dst_port: "22".to_string(),
+                fwd_ip: "192.168.1.23".to_string(),
+                fwd_port: "22".to_string(),
+                proto: "tcp".to_string(),
+            }],
+        };
+        snap.clients.push(ClientInfo {
+            id: "c1".to_string(),
+            name: "Prise-Tapo".to_string(),
+            ip: "192.168.1.50".to_string(),
+            mac: "11:22:33:44:55:66".to_string(),
+            connection_type: "WIRELESS".to_string(),
+            signal_dbm: Some(-60),
+            essid: Some("Maison".to_string()),
+            band: Some("2.4 GHz".to_string()),
+            ap_mac: None,
+            satisfaction: Some(90),
+            oui: Some("Espressif Inc.".to_string()),
+            network: Some("Default".to_string()),
+        });
+
+        let report = run_audit(&snap, None, &HashMap::new(), &[]);
+        assert_eq!(report.health_score, 67); // 100 - 10 (UPnP) - 15 (SSH) - 8 (IoT main)
+        assert!(report.findings.iter().any(|f| f.id == "sec-upnp-enabled"));
+        assert!(report
+            .findings
+            .iter()
+            .any(|f| f.id == "sec-pf-sensitive-22-0"));
+        assert!(report.findings.iter().any(|f| f.id == "sec-iot-main-vlan"));
+
+        // On ignore UPnP -> +10 points restaurés et warning_count décrémenté
+        let mut mutes = HashMap::new();
+        mutes.insert(
+            "sec-upnp-enabled".to_string(),
+            MutedFindingRow {
+                id: 1,
+                site_name: "Default".to_string(),
+                finding_id: "sec-upnp-enabled".to_string(),
+                reason: "Nécessaire pour console de jeu".to_string(),
+                expires_at: None,
+                created_at: "2026-12-21 00:00:00".to_string(),
+            },
+        );
+        let muted_report = run_audit(&snap, None, &mutes, &[]);
+        assert_eq!(muted_report.health_score, 77);
+        assert_eq!(muted_report.summary.muted_count, 1);
+        assert!(muted_report
+            .findings
+            .iter()
+            .any(|f| f.id == "sec-upnp-enabled" && f.muted));
     }
 
     #[test]
@@ -1004,7 +1317,7 @@ mod tests {
             isp_bridge_mode: true,
         };
         let plan = compute_blueprint(&input);
-        let report = run_audit(&snap, Some(&(input, plan)));
+        let report = run_audit(&snap, Some(&(input, plan)), &HashMap::new(), &[]);
 
         assert!(report
             .findings

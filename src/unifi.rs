@@ -8,6 +8,10 @@ use serde_json::{json, Value};
 use tokio::sync::Mutex;
 use tracing::{info, warn};
 
+use crate::security::{
+    parse_port_forwards, parse_upnp_setting, PortForwardInfo, SecurityTelemetry,
+};
+
 #[derive(Clone)]
 pub struct ClassicSession {
     pub cookie_header: String,
@@ -98,6 +102,8 @@ pub struct ClientInfo {
     pub band: Option<String>,
     pub ap_mac: Option<String>,
     pub satisfaction: Option<u32>,
+    pub oui: Option<String>,
+    pub network: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -107,6 +113,8 @@ struct StaRadioMeta {
     band: Option<String>,
     ap_mac: Option<String>,
     satisfaction: Option<u32>,
+    oui: Option<String>,
+    network: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -171,6 +179,7 @@ pub struct SiteSnapshot {
     pub wifis: Vec<WifiInfo>,
     pub clients: Vec<ClientInfo>,
     pub classic: ClassicTelemetry,
+    pub security: SecurityTelemetry,
 }
 
 impl UnifiClient {
@@ -474,9 +483,17 @@ impl UnifiClient {
     async fn fetch_classic_telemetry(
         &self,
         site_internal_ref: &str,
-    ) -> (ClassicTelemetry, HashMap<String, StaRadioMeta>) {
+    ) -> (
+        ClassicTelemetry,
+        HashMap<String, StaRadioMeta>,
+        SecurityTelemetry,
+    ) {
         if self.mock_mode || !self.is_classic_configured() {
-            return (ClassicTelemetry::default(), HashMap::new());
+            return (
+                ClassicTelemetry::default(),
+                HashMap::new(),
+                SecurityTelemetry::default(),
+            );
         }
 
         let site_ref = self
@@ -494,13 +511,16 @@ impl UnifiClient {
                     ..ClassicTelemetry::default()
                 },
                 HashMap::new(),
+                SecurityTelemetry::default(),
             );
         }
 
-        let (dev_res, sta_res, rogue_res) = tokio::join!(
+        let (dev_res, sta_res, rogue_res, setting_res, pf_res) = tokio::join!(
             self.classic_get_data(site_ref, "stat/device"),
             self.classic_get_data(site_ref, "stat/sta"),
             self.classic_get_data(site_ref, "stat/rogueap"),
+            self.classic_get_data(site_ref, "rest/setting"),
+            self.classic_get_data(site_ref, "rest/portforward"),
         );
 
         let raw_devs = match dev_res {
@@ -515,12 +535,15 @@ impl UnifiClient {
                         ..ClassicTelemetry::default()
                     },
                     HashMap::new(),
+                    SecurityTelemetry::default(),
                 );
             }
         };
 
         let raw_stas = sta_res.unwrap_or_default();
         let raw_rogues = rogue_res.unwrap_or_default();
+        let raw_settings = setting_res.unwrap_or_default();
+        let raw_pfs = pf_res.unwrap_or_default();
 
         let radios = parse_classic_radios(&raw_devs);
         let (wireless_clients_count, avg_signal_dbm, sticky_clients, sta_map) =
@@ -532,6 +555,11 @@ impl UnifiClient {
             None
         } else {
             Some((util_vals.iter().sum::<f64>() / util_vals.len() as f64 * 10.0).round() / 10.0)
+        };
+
+        let security = SecurityTelemetry {
+            upnp_enabled: parse_upnp_setting(&raw_settings),
+            port_forwards: parse_port_forwards(&raw_pfs),
         };
 
         (
@@ -547,6 +575,7 @@ impl UnifiClient {
                 neighbor_aps,
             },
             sta_map,
+            security,
         )
     }
 
@@ -584,7 +613,7 @@ impl UnifiClient {
         let networks_path = format!("sites/{}/networks?limit=200", site_id);
         let wifi_path = format!("sites/{}/wifi/broadcasts?limit=200", site_id);
 
-        let (info_res, dev_res, cli_res, net_res, wifi_res, (classic, sta_map)) = tokio::join!(
+        let (info_res, dev_res, cli_res, net_res, wifi_res, (classic, sta_map, security)) = tokio::join!(
             self.get_v1("info"),
             self.fetch_list(&devices_path),
             self.fetch_list(&clients_path),
@@ -648,6 +677,8 @@ impl UnifiClient {
                     c.band = meta.band.clone();
                     c.ap_mac = meta.ap_mac.clone();
                     c.satisfaction = meta.satisfaction;
+                    c.oui = meta.oui.clone();
+                    c.network = meta.network.clone();
                 }
                 c
             })
@@ -672,6 +703,7 @@ impl UnifiClient {
             wifis,
             clients,
             classic,
+            security,
         })
     }
 }
@@ -776,6 +808,7 @@ fn build_mock_snapshot(site_override: Option<&str>) -> SiteSnapshot {
             clients: (1i32..=14)
                 .map(|i| {
                     let wired = i % 3 == 0;
+                    let is_iot = !wired && i % 4 == 0;
                     ClientInfo {
                         id: format!("mock-sc-{}", i),
                         name: format!("appareil-atelier-{:02}", i),
@@ -786,19 +819,12 @@ fn build_mock_snapshot(site_override: Option<&str>) -> SiteSnapshot {
                         essid: if wired {
                             None
                         } else {
-                            Some(
-                                if i % 4 == 0 {
-                                    "Atelier-IoT"
-                                } else {
-                                    "Atelier-5G"
-                                }
-                                .to_string(),
-                            )
+                            Some(if is_iot { "Atelier-IoT" } else { "Atelier-5G" }.to_string())
                         },
                         band: if wired {
                             None
                         } else {
-                            Some(if i % 4 == 0 { "2.4 GHz" } else { "5 GHz" }.to_string())
+                            Some(if is_iot { "2.4 GHz" } else { "5 GHz" }.to_string())
                         },
                         ap_mac: if wired {
                             None
@@ -806,6 +832,15 @@ fn build_mock_snapshot(site_override: Option<&str>) -> SiteSnapshot {
                             Some("70:a7:41:00:02:01".to_string())
                         },
                         satisfaction: if wired { None } else { Some(94) },
+                        oui: Some(
+                            if is_iot {
+                                "Espressif Inc."
+                            } else {
+                                "Intel Corp."
+                            }
+                            .to_string(),
+                        ),
+                        network: Some(if is_iot { "IoT-Atelier" } else { "Trusted" }.to_string()),
                     }
                 })
                 .collect(),
@@ -846,6 +881,10 @@ fn build_mock_snapshot(site_override: Option<&str>) -> SiteSnapshot {
                 avg_channel_util_pct: Some(16.5),
                 sticky_clients: vec![],
                 neighbor_aps: vec![],
+            },
+            security: SecurityTelemetry {
+                upnp_enabled: Some(false),
+                port_forwards: vec![],
             },
         };
     }
@@ -965,10 +1004,14 @@ fn build_mock_snapshot(site_override: Option<&str>) -> SiteSnapshot {
             .map(|i| {
                 let wired = i % 4 == 0;
                 let is_sticky = i == 7;
+                let is_stray_iot = i == 11;
+                let is_iot_vlan = is_sticky || (!wired && i % 3 == 0);
                 ClientInfo {
                     id: format!("mock-c-{}", i),
                     name: if is_sticky {
                         "Sonnette-Entree".to_string()
+                    } else if is_stray_iot {
+                        "Prise-Tapo-Salon".to_string()
                     } else {
                         format!("client-demo-{:02}", i)
                     },
@@ -989,26 +1032,12 @@ fn build_mock_snapshot(site_override: Option<&str>) -> SiteSnapshot {
                     essid: if wired {
                         None
                     } else {
-                        Some(
-                            if is_sticky || i % 3 == 0 {
-                                "Maison-IoT"
-                            } else {
-                                "Maison"
-                            }
-                            .to_string(),
-                        )
+                        Some(if is_iot_vlan { "Maison-IoT" } else { "Maison" }.to_string())
                     },
                     band: if wired {
                         None
                     } else {
-                        Some(
-                            if is_sticky || i % 3 == 0 {
-                                "2.4 GHz"
-                            } else {
-                                "5 GHz"
-                            }
-                            .to_string(),
-                        )
+                        Some(if is_iot_vlan { "2.4 GHz" } else { "5 GHz" }.to_string())
                     },
                     ap_mac: if wired {
                         None
@@ -1029,6 +1058,12 @@ fn build_mock_snapshot(site_override: Option<&str>) -> SiteSnapshot {
                     } else {
                         Some(92)
                     },
+                    oui: Some(if is_sticky || is_stray_iot || is_iot_vlan {
+                        "Espressif Inc.".to_string()
+                    } else {
+                        "Google, Inc.".to_string()
+                    }),
+                    network: Some(if is_iot_vlan { "IoT" } else { "Default" }.to_string()),
                 }
             })
             .collect(),
@@ -1113,6 +1148,17 @@ fn build_mock_snapshot(site_override: Option<&str>) -> SiteSnapshot {
                     signal_dbm: Some(-72),
                 },
             ],
+        },
+        security: SecurityTelemetry {
+            upnp_enabled: Some(true),
+            port_forwards: vec![PortForwardInfo {
+                name: "HTTPS-ReverseProxy".to_string(),
+                enabled: true,
+                dst_port: "443".to_string(),
+                fwd_ip: "192.168.1.23".to_string(),
+                fwd_port: "443".to_string(),
+                proto: "tcp".to_string(),
+            }],
         },
     }
 }
@@ -1258,12 +1304,30 @@ fn parse_classic_stas(
     let mut sta_map: HashMap<String, StaRadioMeta> = HashMap::new();
 
     for sta in raw_stas {
-        if sta.get("is_wired").and_then(Value::as_bool) == Some(true) {
+        let mac = str_field(sta, &["mac"]).unwrap_or_default();
+        let oui = str_field(sta, &["oui"]);
+        let network = str_field(sta, &["network"]);
+        let is_wired = sta.get("is_wired").and_then(Value::as_bool) == Some(true);
+
+        if is_wired {
+            if !mac.is_empty() {
+                sta_map.insert(
+                    mac.to_ascii_lowercase(),
+                    StaRadioMeta {
+                        signal_dbm: None,
+                        essid: None,
+                        band: None,
+                        ap_mac: None,
+                        satisfaction: None,
+                        oui,
+                        network,
+                    },
+                );
+            }
             continue;
         }
         wireless_count += 1;
 
-        let mac = str_field(sta, &["mac"]).unwrap_or_default();
         let signal = val_to_i32(sta.get("signal")).filter(|&s| s < 0 && s > -110);
         let essid = str_field(sta, &["essid"]);
         let band = str_field(sta, &["radio"]).map(|r| map_band(&r));
@@ -1279,6 +1343,8 @@ fn parse_classic_stas(
                     band: band.clone(),
                     ap_mac: ap_mac.clone(),
                     satisfaction,
+                    oui,
+                    network,
                 },
             );
         }
@@ -1498,5 +1564,7 @@ fn parse_client(raw: &Value) -> ClientInfo {
         band: None,
         ap_mac: None,
         satisfaction: None,
+        oui: None,
+        network: None,
     }
 }

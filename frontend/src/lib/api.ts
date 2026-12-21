@@ -7,6 +7,7 @@ import type {
   HealthResponse,
   HistoryPoint,
   LatestBlueprintResponse,
+  MutedFindingRow,
   NotifyTestResponse,
   SiteInfo,
 } from './types';
@@ -68,6 +69,40 @@ export async function saveBlueprint(input: BlueprintInput): Promise<BlueprintPla
     throw new Error(data?.error || `Erreur HTTP ${res.status}`);
   }
   return data as BlueprintPlan;
+}
+
+export async function muteFinding(
+  siteName: string,
+  findingId: string,
+  reason: string,
+  durationDays: number | null,
+): Promise<MutedFindingRow[]> {
+  const res = await fetch('/api/mutes', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      site_name: siteName,
+      finding_id: findingId,
+      reason,
+      duration_days: durationDays,
+    }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data?.error || `Erreur HTTP ${res.status}`);
+  }
+  return (data.mutes ?? []) as MutedFindingRow[];
+}
+
+export async function unmuteFinding(findingId: string, siteName?: string): Promise<void> {
+  const q = siteName ? `?site=${encodeURIComponent(siteName)}` : '';
+  const res = await fetch(`/api/mutes/${encodeURIComponent(findingId)}${q}`, {
+    method: 'DELETE',
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data?.error || `Erreur HTTP ${res.status}`);
+  }
 }
 
 export async function testNotify(): Promise<NotifyTestResponse> {

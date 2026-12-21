@@ -17,6 +17,7 @@ Service web auto-hébergé en **Rust** et **Docker** conçu comme compagnon **le
 - **Audit « Plan cible vs Réalité », vues AP & Clients :** score de santé (0–100), règles expertes filtrables avec chemin exact dans UniFi, cartes détaillées par AP (CPU/RAM/radios), recherche/filtrage clients par signal dBm et sélecteur multi-sites.
 - **Télémétrie radio profonde & WebSocket temps réel (Classic API optionnelle) :** analyse les canaux (`1/6/11`), largeurs (`20/40/80 MHz`), puissances TX, occupation canal, clients faibles (`< -75 dBm`), interférences voisins, et écoute `wss://.../events` pour détecter **radars DFS**, **roaming ping-pong** et **boucles de déconnexion IoT**.
 - **Apprentissage continu & Avant / Après :** historique SQLite WAL (30 jours), *baselines* **EWMA / Z-score** sur 7 jours, profil horaire, courbes SVG embarquées et détection automatique des changements de configuration avec calcul d'impact Avant / Après.
+- **Sécurité réseau, lissage & règles ignorables (*snooze*) :** détecte UPnP actif, les redirections de ports sensibles et les objets IoT sur le VLAN principal ; lisse les pics ponctuels de *TX retries* sur 3 relevés et permet d'ignorer un constat assumé (temporairement ou définitivement).
 - **Alerting proactif :** notifications **Discord**, **ntfy**, **Gotify** et **Webhook JSON** avec filtre de sévérité et *cooldown* anti-spam.
 - **Observabilité & Exports :** métriques **Prometheus** (`/metrics`, sans requête supplémentaire vers UniFi) et export complet de l'audit en **Markdown** ou **JSON**.
 
@@ -91,6 +92,9 @@ docker compose pull && docker compose up -d
 | `GET /api/unifi/test` | Test de connectivité lecture seule sur `/v1/sites` |
 | `GET /api/unifi/snapshot` | Inventaire consolidé (`?site=...` optionnel) |
 | `GET /api/audit` | Audit complet et checklist vérifiée (`?site=...` optionnel) |
+| `GET /api/mutes` | Liste des constats ignorés actifs (`?site=...` optionnel) |
+| `POST /api/mutes` | Ignore un constat (avec motif et durée optionnelle) |
+| `DELETE /api/mutes/{finding_id}` | Réactive un constat ignoré |
 | `GET /api/analytics` | Baselines EWMA/Z-score 7j, anomalies et Avant/Après (`?site=...`) |
 | `GET /api/events` | Événements temps réel WebSocket et statut de connexion (`?site=...`) |
 | `GET /api/export` | Téléchargement du rapport (`?format=md` ou `?format=json`, `?site=...`) |

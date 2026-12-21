@@ -4,15 +4,15 @@
 
 | Version | Support sécurité | Note |
 |---|---|---|
-| `0.5.x` | Oui | Version courante recommandée |
-| `0.4.x` | Maintenance critique | Mettre à jour vers `0.5.x` |
-| `<= 0.3.x` | Non | Mettre à jour vers `>= 0.5.0` |
+| `0.6.x` | Oui | Version courante recommandée |
+| `0.5.x` | Maintenance critique | Mettre à jour vers `0.6.x` |
+| `<= 0.4.x` | Non | Mettre à jour vers `>= 0.6.0` |
 
 ## Posture de sécurité du projet
 
 - **Accès UniFi en lecture seule strict :**
   - API d'intégration `v1` : requêtes HTTP `GET` exclusivement.
-  - Classic API & WebSocket optionnels : seule l'ouverture de session (`/api/auth/login` ou `/api/login`) utilise `POST`, suivie exclusivement de requêtes `GET` et d'une écoute passive WebSocket (`wss://.../events`). L'usage d'un compte local dédié **View Only** est impératif.
+  - Classic API & WebSocket optionnels : seule l'ouverture de session (`/api/auth/login` ou `/api/login`) utilise `POST`, suivie exclusivement de requêtes `GET` (`/stat/device`, `/stat/sta`, `/stat/rogueap`, `/rest/setting`, `/rest/portforward`) et d'une écoute passive WebSocket (`wss://.../events`). L'usage d'un compte local dédié **View Only** est impératif.
 - **Protection des secrets :** clés API, identifiants *View Only* et URLs/tokens de webhooks (`NOTIFY_*`) sont chargés uniquement depuis l'environnement (`.env` exclu de Git), conservés en mémoire vive, jamais exposés par l'API HTTP ni écrits dans les logs ou SQLite.
 - **Vérification TLS sortante :** les notifications sortantes vérifient les certificats TLS par défaut (`NOTIFY_INSECURE_TLS=false`).
 - **Durcissement conteneur :** image `debian:bookworm-slim` minimale (sans `curl`/`wget`, `HEALTHCHECK` assuré par le binaire Rust), utilisateur non-root (`uid 10001`), `cap_drop: [ALL]`, `no-new-privileges:true`, liaison par défaut sur `127.0.0.1`.

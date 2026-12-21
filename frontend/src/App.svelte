@@ -8,8 +8,10 @@
     fetchHistory,
     fetchLatestBlueprint,
     fetchSites,
+    muteFinding,
     saveBlueprint,
     testNotify,
+    unmuteFinding,
   } from './lib/api';
   import type {
     AnalyticsReport,
@@ -114,6 +116,32 @@
     await refreshAll();
   }
 
+  async function handleMute(findingId: string, reason: string, durationDays: number | null) {
+    const site = auditData?.audit.site_name || selectedSiteName || 'Default';
+    try {
+      await muteFinding(site, findingId, reason, durationDays);
+      notifyToast(
+        durationDays
+          ? `Constat ignoré pendant ${durationDays} jours.`
+          : 'Constat ignoré de façon permanente.',
+      );
+      await refreshAll();
+    } catch (err) {
+      notifyToast(err instanceof Error ? err.message : 'Erreur lors de la mise en sourdine');
+    }
+  }
+
+  async function handleUnmute(findingId: string) {
+    const site = auditData?.audit.site_name || selectedSiteName || undefined;
+    try {
+      await unmuteFinding(findingId, site);
+      notifyToast('Constat réactivé dans le score et les alertes.');
+      await refreshAll();
+    } catch (err) {
+      notifyToast(err instanceof Error ? err.message : 'Erreur lors de la réactivation');
+    }
+  }
+
   async function handleSaveBlueprint(input: BlueprintInput) {
     savingBlueprint = true;
     try {
@@ -181,20 +209,24 @@
           Compagnon <span class="brand-accent">UniFi</span>
           {#if health?.mock_mode}<span class="badge mock">Mode Démo</span>{/if}
         </h1>
-      <div class="sub status-line">
-        {#if health}
-          <span>v{health.version}</span>
-          <span>•</span>
-          <span>Lecture seule</span>
-          <span>•</span>
-          <span class:good={health.websocket.connected}>WS {health.websocket.connected ? 'ON' : 'OFF'}</span>
-          <span>•</span>
-          <span class:good={health.notifications.any_enabled}>Alertes {health.notifications.any_enabled ? 'ON' : 'OFF'}</span>
-          <span>•</span>
-          <span>{health.saved_snapshots} snapshots</span>
-        {:else}
-          Initialisation...
-        {/if}
+        <div class="sub status-line">
+          {#if health}
+            <span>v{health.version}</span>
+            <span>•</span>
+            <span>Lecture seule</span>
+            <span>•</span>
+            <span class:good={health.websocket.connected}>WS {health.websocket.connected ? 'ON' : 'OFF'}</span>
+            <span>•</span>
+            <span class:good={health.notifications.any_enabled}>Alertes {health.notifications.any_enabled ? 'ON' : 'OFF'}</span>
+            <span>•</span>
+            <span>{health.saved_snapshots} snapshots</span>
+            {#if health.active_mutes > 0}
+              <span>•</span>
+              <span>{health.active_mutes} ignoré(s)</span>
+            {/if}
+          {:else}
+            Initialisation...
+          {/if}
         </div>
       </div>
     </div>
@@ -269,7 +301,13 @@
   </nav>
 
   {#if activeTab === 'audit'}
-    <AuditTab audit={auditData?.audit ?? null} snapshot={auditData?.snapshot ?? null} {loading} />
+    <AuditTab
+      audit={auditData?.audit ?? null}
+      snapshot={auditData?.snapshot ?? null}
+      {loading}
+      onMute={handleMute}
+      onUnmute={handleUnmute}
+    />
   {:else if activeTab === 'checklist'}
     <ChecklistTab items={auditData?.audit?.checklist ?? []} />
   {:else if activeTab === 'radio'}

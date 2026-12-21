@@ -5,13 +5,20 @@
     audit: AuditReport | null;
     snapshot: SiteSnapshot | null;
     loading: boolean;
+    onMute: (findingId: string, reason: string, durationDays: number | null) => Promise<void>;
+    onUnmute: (findingId: string) => Promise<void>;
   }
 
-  let { audit, snapshot, loading }: Props = $props();
+  let { audit, snapshot, loading, onMute, onUnmute }: Props = $props();
 
   let severityFilter = $state<string>('all');
   let findingQuery = $state<string>('');
   let expandedDeviceId = $state<string | null>(null);
+
+  let mutingFindingId = $state<string | null>(null);
+  let muteReason = $state<string>('');
+  let muteDuration = $state<string>('30');
+  let mutingBusy = $state<boolean>(false);
 
   let clientQuery = $state<string>('');
   let clientTypeFilter = $state<string>('all');
@@ -30,6 +37,7 @@
     { key: 'warning', label: `Warning (${audit?.summary.warning_count ?? 0})` },
     { key: 'info', label: 'Info' },
     { key: 'ok', label: 'OK' },
+    { key: 'muted', label: `Ignorés (${audit?.summary.muted_count ?? 0})` },
   ]);
 
   let scoreColor = $derived.by(() => {
@@ -49,7 +57,11 @@
     if (!audit) return [];
     const q = findingQuery.trim().toLowerCase();
     return audit.findings.filter((f) => {
-      if (severityFilter !== 'all' && f.severity !== severityFilter) return false;
+      if (severityFilter === 'muted') {
+        if (!f.muted) return false;
+      } else if (severityFilter !== 'all') {
+        if (f.muted || f.severity !== severityFilter) return false;
+      }
       if (!q) return true;
       return (
         f.title.toLowerCase().includes(q) ||
@@ -91,7 +103,9 @@
         c.name.toLowerCase().includes(q) ||
         c.ip.toLowerCase().includes(q) ||
         c.mac.toLowerCase().includes(q) ||
-        (c.essid ?? '').toLowerCase().includes(q)
+        (c.essid ?? '').toLowerCase().includes(q) ||
+        (c.network ?? '').toLowerCase().includes(q) ||
+        (c.oui ?? '').toLowerCase().includes(q)
       );
     });
 
@@ -105,6 +119,37 @@
       return a.name.localeCompare(b.name);
     });
   });
+
+  let activePortForwards = $derived(
+    (snapshot?.security?.port_forwards ?? []).filter((pf) => pf.enabled),
+  );
+
+  function openMuteBox(findingId: string) {
+    mutingFindingId = findingId;
+    muteReason = '';
+    muteDuration = '30';
+  }
+
+  async function submitMute(findingId: string) {
+    mutingBusy = true;
+    try {
+      const days = muteDuration === '' ? null : Number(muteDuration);
+      await onMute(findingId, muteReason, days);
+      mutingFindingId = null;
+      muteReason = '';
+    } finally {
+      mutingBusy = false;
+    }
+  }
+
+  async function handleUnmuteClick(findingId: string) {
+    mutingBusy = true;
+    try {
+      await onUnmute(findingId);
+    } finally {
+      mutingBusy = false;
+    }
+  }
 
   function barClass(val: number | null, warnAt = 70, badAt = 85): string {
     if (val === null) return '';
@@ -169,10 +214,17 @@
           <div class="kpi-val">{audit.summary.networks_count} / {audit.summary.wifi_enabled_count}</div>
         </div>
         <div class="kpi">
-          <div class="kpi-label">TX Retries max</div>
-          <div class="kpi-val" class:bad={(audit.summary.max_tx_retries_pct ?? 0) >= 15}>
-            {audit.summary.max_tx_retries_pct !== null ? `${audit.summary.max_tx_retries_pct.toFixed(1)}%` : '--'}
+          <div class="kpi-label">TX Retries (lissé 3x)</div>
+          <div class="kpi-val" class:bad={(audit.summary.smoothed_tx_retries_pct ?? 0) >= 15}>
+            {audit.summary.smoothed_tx_retries_pct !== null
+              ? `${audit.summary.smoothed_tx_retries_pct.toFixed(1)}%`
+              : audit.summary.max_tx_retries_pct !== null
+                ? `${audit.summary.max_tx_retries_pct.toFixed(1)}%`
+                : '--'}
           </div>
+          {#if audit.summary.max_tx_retries_pct !== null}
+            <div class="sub">inst. {audit.summary.max_tx_retries_pct.toFixed(1)}%</div>
+          {/if}
         </div>
         <div class="kpi">
           <div class="kpi-label">Signal moyen</div>
@@ -206,13 +258,71 @@
         <div class="sub">Aucun constat pour ce filtre.</div>
       {:else}
         {#each filteredFindings as f (f.id)}
-          <div class="item-card {f.severity}">
+          <div class="item-card {f.muted ? 'muted-card' : f.severity}">
             <div class="item-head">
               <span>{f.title}</span>
-              <span class="badge {f.severity}">{f.category} • {f.severity}</span>
+              <div class="finding-actions">
+                {#if f.muted}
+                  <span class="badge info">ignoré</span>
+                  <button
+                    type="button"
+                    class="btn btn-secondary btn-pill"
+                    disabled={mutingBusy}
+                    onclick={() => handleUnmuteClick(f.id)}
+                  >
+                    Réactiver
+                  </button>
+                {:else}
+                  <span class="badge {f.severity}">{f.category} • {f.severity}</span>
+                  {#if f.severity !== 'ok'}
+                    <button
+                      type="button"
+                      class="btn btn-secondary btn-pill"
+                      disabled={mutingBusy}
+                      onclick={() =>
+                        mutingFindingId === f.id ? (mutingFindingId = null) : openMuteBox(f.id)}
+                    >
+                      {mutingFindingId === f.id ? 'Annuler' : 'Ignorer'}
+                    </button>
+                  {/if}
+                {/if}
+              </div>
             </div>
+
             <div class="sub" style="margin-top: 0.28rem;">{f.detail}</div>
             <div class="unifi-path">UniFi : {f.unifi_path}</div>
+
+            {#if f.muted}
+              <div class="mute-meta sub">
+                Risque accepté{f.mute_reason ? ` — « ${f.mute_reason} »` : ''}
+                • {f.mute_expires_at ? `expire le ${f.mute_expires_at} UTC` : 'permanent'}
+              </div>
+            {/if}
+
+            {#if mutingFindingId === f.id && !f.muted}
+              <form
+                class="mute-form"
+                onsubmit={(e) => {
+                  e.preventDefault();
+                  void submitMute(f.id);
+                }}
+              >
+                <input
+                  type="text"
+                  placeholder="Motif optionnel (ex. un seul AP assumé)"
+                  bind:value={muteReason}
+                />
+                <select aria-label="Durée snooze" bind:value={muteDuration} style="width: auto;">
+                  <option value="7">7 jours</option>
+                  <option value="30">30 jours</option>
+                  <option value="90">90 jours</option>
+                  <option value="">Permanent</option>
+                </select>
+                <button type="submit" class="btn btn-pill" disabled={mutingBusy}>
+                  Confirmer
+                </button>
+              </form>
+            {/if}
           </div>
         {/each}
       {/if}
@@ -221,6 +331,52 @@
 </section>
 
 {#if snapshot}
+  {#if snapshot.classic.connected}
+    <section class="card">
+      <h2 class="card-title">
+        <span>Sécurité réseau & exposition WAN (Classic API lecture seule)</span>
+        <span class="sub">
+          UPnP :
+          {#if snapshot.security.upnp_enabled === true}
+            <strong class="warn">Activé</strong>
+          {:else if snapshot.security.upnp_enabled === false}
+            <strong class="good">Désactivé</strong>
+          {:else}
+            Non remonté
+          {/if}
+          • {activePortForwards.length} redirection(s) active(s)
+        </span>
+      </h2>
+
+      {#if activePortForwards.length === 0}
+        <div class="sub">Aucune règle Port Forwarding active détectée sur ce site.</div>
+      {:else}
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Règle</th>
+                <th>Proto</th>
+                <th>Port WAN</th>
+                <th>Destination LAN</th>
+              </tr>
+            </thead>
+            <tbody>
+              {#each activePortForwards as pf}
+                <tr>
+                  <td><strong>{pf.name}</strong></td>
+                  <td class="mono">{pf.proto}</td>
+                  <td class="mono">{pf.dst_port}</td>
+                  <td class="mono">{pf.fwd_ip}:{pf.fwd_port || pf.dst_port}</td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      {/if}
+    </section>
+  {/if}
+
   <section class="card">
     <h2 class="card-title">
       <span>Vue détaillée par équipement & AP ({snapshot.devices.length})</span>
@@ -338,14 +494,14 @@
     <h2 class="card-title">
       <span>Vue détaillée par client ({filteredClients.length} / {snapshot.clients.length})</span>
       <span class="sub">
-        {snapshot.classic.connected ? 'Signal & SSID enrichis via Classic API' : 'Active Classic API View Only pour afficher le signal dBm par client'}
+        {snapshot.classic.connected ? 'Signal, SSID, réseau & fabricant enrichis via Classic API' : 'Active Classic API View Only pour afficher signal, VLAN et fabricant'}
       </span>
     </h2>
 
     <div class="filters-row">
       <input
         type="search"
-        placeholder="Rechercher nom, IP, MAC, SSID..."
+        placeholder="Rechercher nom, IP, MAC, SSID, fabricant..."
         bind:value={clientQuery}
       />
       {#each clientTypeOptions as opt (opt.key)}
@@ -375,7 +531,7 @@
           <tr>
             <th>Client</th>
             <th>IP / MAC</th>
-            <th>Lien</th>
+            <th>Lien / Réseau</th>
             <th>SSID & Bande</th>
             <th>AP</th>
             <th>Signal</th>
@@ -387,9 +543,15 @@
           {:else}
             {#each filteredClients as c (c.id || c.mac)}
               <tr>
-                <td><strong>{c.name}</strong></td>
+                <td>
+                  <strong>{c.name}</strong>
+                  {#if c.oui}<div class="sub">{c.oui}</div>{/if}
+                </td>
                 <td class="mono">{c.ip || '-'}<div class="sub">{c.mac}</div></td>
-                <td><span class="badge">{c.connection_type}</span></td>
+                <td>
+                  <span class="badge">{c.connection_type}</span>
+                  {#if c.network}<div class="sub">{c.network}</div>{/if}
+                </td>
                 <td>
                   {#if c.essid}
                     {c.essid} <span class="sub">{c.band ?? ''}</span>
@@ -443,6 +605,33 @@
   .score-num {
     font-size: 1.55rem;
     font-weight: 800;
+  }
+  .finding-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    flex-wrap: wrap;
+  }
+  .muted-card {
+    opacity: 0.68;
+    border-left-color: #475569;
+  }
+  .mute-meta {
+    margin-top: 0.35rem;
+    font-style: italic;
+  }
+  .mute-form {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    align-items: center;
+    margin-top: 0.65rem;
+    padding-top: 0.6rem;
+    border-top: 1px solid var(--border);
+  }
+  .mute-form input[type='text'] {
+    flex: 1;
+    min-width: 200px;
   }
   .ap-grid {
     display: grid;

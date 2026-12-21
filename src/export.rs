@@ -44,10 +44,15 @@ pub fn render_markdown_report(
     let _ = writeln!(md, "| Sévérité | Catégorie | Constat | Chemin UniFi |");
     let _ = writeln!(md, "|---|---|---|---|");
     for f in &audit.findings {
+        let sev = if f.muted {
+            format!("{} (ignoré)", f.severity)
+        } else {
+            f.severity.clone()
+        };
         let _ = writeln!(
             md,
             "| `{}` | {} | **{}** — {} | `{}` |",
-            f.severity,
+            sev,
             f.category,
             f.title.replace('|', "/"),
             f.detail.replace('|', "/"),

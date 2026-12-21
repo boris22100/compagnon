@@ -5,6 +5,14 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le ve
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-21
+
+### Added
+- **Règles ignorables (*snooze*) :** possibilité d'ignorer/accepter un constat d'audit (motif + expiration 7j / 30j / 90j ou permanent) persisté dans SQLite (`muted_findings`), exclu du malus de score et des alertes proactives, avec endpoints `GET /api/mutes`, `POST /api/mutes` et `DELETE /api/mutes/{finding_id}`.
+- **Audit sécurité réseau (`src/security.rs`) :** lecture en mode lecture seule de `rest/setting` (détection UPnP actif), `rest/portforward` (alerte critique sur exposition directe de ports sensibles `21, 22, 23, 445, 1433, 3306, 3389, 5432, 5900, 6379`) et détection heuristique des objets IoT placés sur le réseau principal (via nom et fabricant `OUI`).
+- **Lissage des *TX Retries* :** moyenne glissante sur les 3 derniers relevés pour absorber les pics ponctuels (`15–25%`) sans faire osciller le score ni déclencher d'alertes intempestives.
+- **Interface Svelte 5 :** boutons **Ignorer / Réactiver** inline, filtre *Ignorés*, panneau **Sécurité réseau & exposition WAN**, KPI *TX Retries* lissé et enrichissement réseau/fabricant (`OUI`) dans la table clients.
+
 ## [0.5.1] - 2026-12-21
 
 ### Added
@@ -59,7 +67,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le ve
 ### Added
 - Socle backend Rust (`axum`, `tokio`, `reqwest`/`rustls`, `rusqlite` WAL), entonnoir v0.1 et workflows CI/sécurité.
 
-[Unreleased]: https://github.com/boris22100/compagnon/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/boris22100/compagnon/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/boris22100/compagnon/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/boris22100/compagnon/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/boris22100/compagnon/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/boris22100/compagnon/compare/v0.4.0...v0.4.1

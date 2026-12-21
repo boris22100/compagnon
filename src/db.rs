@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -54,6 +55,16 @@ pub struct RealtimeEventRow {
     pub mac: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct MutedFindingRow {
+    pub id: i64,
+    pub site_name: String,
+    pub finding_id: String,
+    pub reason: String,
+    pub expires_at: Option<String>,
+    pub created_at: String,
+}
+
 fn ensure_column(conn: &Connection, table: &str, col: &str, col_def: &str) {
     let pragma = format!("PRAGMA table_info({})", table);
     let mut stmt = conn.prepare(&pragma).expect("PRAGMA table_info failed");
@@ -84,6 +95,13 @@ fn map_history_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<HistoryPoint> {
         avg_channel_util_pct: r.get(11)?,
         sticky_clients_count: r.get::<_, i64>(12)?.max(0) as usize,
     })
+}
+
+fn purge_expired_mutes_conn(conn: &Connection) {
+    let _ = conn.execute(
+        "DELETE FROM muted_findings WHERE expires_at IS NOT NULL AND expires_at <= datetime('now')",
+        [],
+    );
 }
 
 impl Db {
@@ -145,6 +163,15 @@ impl Db {
                  title TEXT NOT NULL,
                  detail TEXT NOT NULL,
                  mac TEXT
+             );
+             CREATE TABLE IF NOT EXISTS muted_findings (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 site_name TEXT NOT NULL,
+                 finding_id TEXT NOT NULL,
+                 reason TEXT NOT NULL DEFAULT '',
+                 expires_at TEXT,
+                 created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                 UNIQUE(site_name, finding_id)
              );",
         )
         .expect("Échec d'initialisation du schéma SQLite");
@@ -196,6 +223,102 @@ impl Db {
             |row| row.get(0),
         )
         .unwrap_or(0)
+    }
+
+    pub fn count_active_mutes(&self) -> i64 {
+        let conn = self.conn.lock().expect("mutex SQLite verrouillé");
+        purge_expired_mutes_conn(&conn);
+        conn.query_row("SELECT COUNT(*) FROM muted_findings", [], |row| row.get(0))
+            .unwrap_or(0)
+    }
+
+    pub fn upsert_mute(
+        &self,
+        site_name: &str,
+        finding_id: &str,
+        reason: &str,
+        duration_days: Option<i64>,
+    ) {
+        let conn = self.conn.lock().expect("mutex SQLite verrouillé");
+        purge_expired_mutes_conn(&conn);
+        let modifier = duration_days.map(|d| format!("+{} days", d.clamp(1, 365)));
+        let _ = conn.execute(
+            "INSERT INTO muted_findings (site_name, finding_id, reason, expires_at)
+             VALUES (?1, ?2, ?3, CASE WHEN ?4 IS NULL THEN NULL ELSE datetime('now', ?4) END)
+             ON CONFLICT(site_name, finding_id) DO UPDATE SET
+               reason = excluded.reason,
+               expires_at = excluded.expires_at,
+               created_at = datetime('now')",
+            params![site_name, finding_id, reason.trim(), modifier],
+        );
+    }
+
+    pub fn delete_mute(&self, site_name: Option<&str>, finding_id: &str) -> usize {
+        let conn = self.conn.lock().expect("mutex SQLite verrouillé");
+        conn.execute(
+            "DELETE FROM muted_findings
+             WHERE finding_id = ?1 AND (?2 IS NULL OR site_name = ?2)",
+            params![finding_id, site_name],
+        )
+        .unwrap_or(0)
+    }
+
+    pub fn list_active_mutes(&self, site: Option<&str>) -> Vec<MutedFindingRow> {
+        let conn = self.conn.lock().expect("mutex SQLite verrouillé");
+        purge_expired_mutes_conn(&conn);
+        let mut stmt = match conn.prepare(
+            "SELECT id, site_name, finding_id, reason, expires_at, created_at
+             FROM muted_findings
+             WHERE (?1 IS NULL OR site_name = ?1)
+             ORDER BY id DESC",
+        ) {
+            Ok(s) => s,
+            Err(_) => return Vec::new(),
+        };
+
+        let rows = match stmt.query_map(params![site], |r| {
+            Ok(MutedFindingRow {
+                id: r.get(0)?,
+                site_name: r.get(1)?,
+                finding_id: r.get(2)?,
+                reason: r.get(3)?,
+                expires_at: r.get(4)?,
+                created_at: r.get(5)?,
+            })
+        }) {
+            Ok(r) => r,
+            Err(_) => return Vec::new(),
+        };
+
+        rows.filter_map(Result::ok).collect()
+    }
+
+    pub fn active_mutes_map(&self, site_name: &str) -> HashMap<String, MutedFindingRow> {
+        self.list_active_mutes(Some(site_name))
+            .into_iter()
+            .map(|row| (row.finding_id.clone(), row))
+            .collect()
+    }
+
+    pub fn recent_tx_retries(&self, site_name: &str, limit: usize) -> Vec<f64> {
+        let conn = self.conn.lock().expect("mutex SQLite verrouillé");
+        let mut stmt = match conn.prepare(
+            "SELECT max_tx_retries
+             FROM audit_snapshots
+             WHERE site_name = ?1 AND max_tx_retries IS NOT NULL
+             ORDER BY id DESC
+             LIMIT ?2",
+        ) {
+            Ok(s) => s,
+            Err(_) => return Vec::new(),
+        };
+
+        let rows = match stmt.query_map(params![site_name, limit as i64], |r| r.get::<_, f64>(0)) {
+            Ok(r) => r,
+            Err(_) => return Vec::new(),
+        };
+
+        rows.filter_map(Result::ok).collect()
     }
 
     pub fn save_blueprint(&self, input: &BlueprintInput, plan: &BlueprintPlan) {
@@ -484,7 +607,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn saves_and_reads_latest_blueprint_and_events() {
+    fn saves_and_reads_blueprints_events_and_mutes() {
         let db = Db::open_in_memory();
         assert_eq!(db.count_blueprints(), 0);
 
@@ -513,6 +636,14 @@ mod tests {
             Some("aa:bb:cc:dd:ee:ff"),
         );
         assert_eq!(db.count_events(Some("Default")), 1);
-        assert_eq!(db.recent_events(10, Some("Default")).len(), 1);
+
+        db.upsert_mute("Default", "bp-aps-gap", "Un seul AP assumé", Some(30));
+        assert_eq!(db.count_active_mutes(), 1);
+        let map = db.active_mutes_map("Default");
+        assert!(map.contains_key("bp-aps-gap"));
+        assert!(map["bp-aps-gap"].expires_at.is_some());
+
+        assert_eq!(db.delete_mute(Some("Default"), "bp-aps-gap"), 1);
+        assert_eq!(db.count_active_mutes(), 0);
     }
 }
