@@ -13,6 +13,16 @@ Service web auto-hébergé en **Rust**, **Svelte 5** et **Docker** conçu comme 
 
 > **Multilingue :** l'interface, les constats d'audit, la checklist, le plan cible et les exports Markdown sont disponibles en **Français**, **English** et **Español** (`FR | EN | ES`), avec thème sombre/clair et **zéro CDN**.
 
+## Aperçu
+
+| Audit en direct (FR) | Radio & Temps réel |
+|---|---|
+| ![Audit en direct](docs/screenshots/01-audit-fr.png) | ![Radio et temps réel](docs/screenshots/02-radio-fr.png) |
+
+| Analytics & Tendances | Plan cible / Blueprint |
+|---|---|
+| ![Analytics](docs/screenshots/03-analytics-fr.png) | ![Plan cible](docs/screenshots/04-blueprint-fr.png) |
+
 ## Fonctionnalités clés
 
 - **Audit en direct & Plan cible :** compare votre réseau réel à votre dimensionnement (nombre d'AP, VLANs/CIDR, SSID, matrice firewall, checklist auto-vérifiée).
