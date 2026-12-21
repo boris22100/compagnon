@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 112" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 112" fill="none">
   <defs>
-    <linearGradient id="cardBg" x1="0" y1="0" x2="460" y2="112" gradientUnits="userSpaceOnUse">
+    <linearGradient id="cardBg" x1="0" y1="0" x2="560" y2="112" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#0f1d35"/>
       <stop offset="100%" stop-color="#070d19"/>
     </linearGradient>
@@ -14,7 +14,7 @@
     </linearGradient>
   </defs>
 
-  <rect x="1.5" y="1.5" width="457" height="109" rx="20" fill="url(#cardBg)" stroke="#23314d" stroke-width="2"/>
+  <rect x="1.5" y="1.5" width="557" height="109" rx="20" fill="url(#cardBg)" stroke="#23314d" stroke-width="2"/>
 
   <!-- Icône produit -->
   <g transform="translate(22, 20)">
@@ -32,7 +32,7 @@
   </text>
 
   <circle cx="119" cy="76" r="4" fill="#4ade80"/>
-  <text x="131" y="80" fill="#94a3b8" font-family="Inter, system-ui, -apple-system, Segoe UI, sans-serif" font-size="12.5" font-weight="600" letter-spacing="1.2">
+  <text x="131" y="80" fill="#94a3b8" font-family="Inter, system-ui, -apple-system, Segoe UI, sans-serif" font-size="11.2" font-weight="600" letter-spacing="0.5">
     AUDIT RADIO • DIMENSIONNEMENT • LECTURE SEULE
   </text>
 </svg>

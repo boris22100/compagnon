@@ -13,6 +13,9 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le ve
 - **Distribution Docker multi-arch (`linux/amd64` + `linux/arm64`) :** builds natifs sur runners GitHub dédiés, scan Trivy bloquant par architecture avant publication, index OCI fusionné.
 - **Supply chain & SBOM :** génération de SBOM SPDX (`sbom-amd64.spdx.json`, `sbom-arm64.spdx.json`) attachés aux GitHub Releases et attestations cryptographiques Sigstore (`actions/attest-sbom` + `actions/attest-build-provenance` + attestations BuildKit OCI).
 
+### Fixed
+- Ajustement du `viewBox` de `frontend/public/logo.svg` (`560×112`) pour éviter la troncature du sous-titre sur la page GitHub.
+
 ## [0.6.0] - 2026-12-21
 
 ### Added
