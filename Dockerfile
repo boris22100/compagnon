@@ -1,4 +1,12 @@
-# Étape 1 : compilation des dépendances + binaire
+# Étape 1 : build du frontend Svelte 5 + TypeScript
+FROM node:24-bookworm-slim AS frontend-builder
+WORKDIR /frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+COPY frontend/ ./
+RUN npm run check && npm run build
+
+# Étape 2 : compilation des dépendances Rust + binaire (avec frontend embarqué)
 FROM rust:1-bookworm AS builder
 WORKDIR /app
 
@@ -8,10 +16,10 @@ RUN mkdir src && echo "fn main() {}" > src/main.rs \
     && rm -rf src
 
 COPY src ./src
-COPY static ./static
+COPY --from=frontend-builder /frontend/dist ./frontend/dist
 RUN touch src/main.rs && cargo build --release --locked
 
-# Étape 2 : runtime léger non-root
+# Étape 3 : runtime léger non-root (aucun Node.js ni curl dans l'image finale)
 FROM debian:bookworm-slim
 RUN apt-get update \
     && apt-get upgrade -y \

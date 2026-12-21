@@ -10,7 +10,7 @@ Service web auto-hébergé en **Rust** et **Docker** conçu comme compagnon **le
 ## Fonctionnalités
 
 - **Entonnoir de dimensionnement (v2) & Checklist auto-vérifiée :** calcule un plan cible (nombre d'AP, plan d'adressage VLAN/CIDR, matrice firewall inter-VLAN, stratégie SSID, notes radio) et contrôle automatiquement sa conformité contre le contrôleur.
-- **Audit « Plan cible vs Réalité » & multi-sites :** score de santé (0–100), règles expertes avec le chemin exact du réglage dans UniFi et sélecteur de site intégré.
+- **Audit « Plan cible vs Réalité », vues AP & Clients :** score de santé (0–100), règles expertes filtrables avec chemin exact dans UniFi, cartes détaillées par AP (CPU/RAM/radios), recherche/filtrage clients par signal dBm et sélecteur multi-sites.
 - **Télémétrie radio profonde & WebSocket temps réel (Classic API optionnelle) :** analyse les canaux (`1/6/11`), largeurs (`20/40/80 MHz`), puissances TX, occupation canal, clients faibles (`< -75 dBm`), interférences voisins, et écoute `wss://.../events` pour détecter **radars DFS**, **roaming ping-pong** et **boucles de déconnexion IoT**.
 - **Apprentissage continu & Avant / Après :** historique SQLite WAL (30 jours), *baselines* **EWMA / Z-score** sur 7 jours, profil horaire, courbes SVG embarquées et détection automatique des changements de configuration avec calcul d'impact Avant / Après.
 - **Alerting proactif :** notifications **Discord**, **ntfy**, **Gotify** et **Webhook JSON** avec filtre de sévérité et *cooldown* anti-spam.
@@ -80,7 +80,7 @@ docker compose pull && docker compose up -d
 
 | Méthode & Route | Rôle |
 |---|---|
-| `GET /` | Interface web multi-onglets embarquée |
+| `GET /` | Interface web Svelte 5 + TypeScript embarquée dans le binaire (`rust-embed`) |
 | `GET /metrics` | Métriques Prometheus / OpenMetrics (lecture depuis SQLite + WS) |
 | `GET /api/health` | État du service, WebSocket, canaux d'alertes et compteurs |
 | `GET /api/sites` | Liste des sites UniFi disponibles |

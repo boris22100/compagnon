@@ -5,6 +5,19 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le ve
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-21
+
+### Added
+- **Refonte complète du frontend en Svelte 5 + TypeScript + Vite :** interface modulaire embarquée dans le binaire Rust via `rust-embed` (aucune dépendance Node.js dans l'image Docker finale).
+- **Vues détaillées par AP / équipement :** cartes dédiées avec jauges CPU, RAM et *TX retries*, état firmware et radios Classic corrélées par borne.
+- **Vue détaillée par client :** enrichissement du signal Wi-Fi (dBm), SSID, bande et AP via Classic API (`stat/sta`), avec recherche temps réel, filtres (Wi-Fi / Filaire / Faible `< -75 dBm`) et tri par pire signal.
+- **Visualisations enrichies :** anneau de score SVG, filtres sur les constats et la checklist, sparklines SVG interactifs avec infobulle au survol (score, clients, *TX retries*), encombrement voisinage 2,4 GHz (`1 / 6 / 11`), profil horaire 24 h UTC et mode actualisation auto (60 s).
+
+### Changed
+- `Dockerfile` multi-stage en 3 étapes (`node:24-bookworm-slim` -> `rust:1-bookworm` -> `debian:bookworm-slim`).
+- Suppression de l'ancien fichier statique unique `static/index.html` au profit de `frontend/` et `src/assets.rs`.
+- Ajout de la vérification `svelte-check` + build Vite dans la CI et suivi Dependabot pour `/frontend`.
+
 ## [0.4.1] - 2026-12-21
 
 ### Fixed
@@ -40,7 +53,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le ve
 ### Added
 - Socle backend Rust (`axum`, `tokio`, `reqwest`/`rustls`, `rusqlite` WAL), entonnoir v0.1 et workflows CI/sécurité.
 
-[Unreleased]: https://github.com/boris22100/compagnon/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/boris22100/compagnon/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/boris22100/compagnon/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/boris22100/compagnon/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/boris22100/compagnon/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/boris22100/compagnon/compare/v0.2.0...v0.3.0

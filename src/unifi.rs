@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -93,6 +93,20 @@ pub struct ClientInfo {
     pub ip: String,
     pub mac: String,
     pub connection_type: String,
+    pub signal_dbm: Option<i32>,
+    pub essid: Option<String>,
+    pub band: Option<String>,
+    pub ap_mac: Option<String>,
+    pub satisfaction: Option<u32>,
+}
+
+#[derive(Debug, Clone)]
+struct StaRadioMeta {
+    signal_dbm: Option<i32>,
+    essid: Option<String>,
+    band: Option<String>,
+    ap_mac: Option<String>,
+    satisfaction: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -457,12 +471,12 @@ impl UnifiClient {
         Err(format!("Session Classic API expirée sur '{}'", resource))
     }
 
-    async fn fetch_classic_telemetry(&self, site_internal_ref: &str) -> ClassicTelemetry {
-        if self.mock_mode {
-            return ClassicTelemetry::default();
-        }
-        if !self.is_classic_configured() {
-            return ClassicTelemetry::default();
+    async fn fetch_classic_telemetry(
+        &self,
+        site_internal_ref: &str,
+    ) -> (ClassicTelemetry, HashMap<String, StaRadioMeta>) {
+        if self.mock_mode || !self.is_classic_configured() {
+            return (ClassicTelemetry::default(), HashMap::new());
         }
 
         let site_ref = self
@@ -472,12 +486,15 @@ impl UnifiClient {
 
         if let Err(err) = self.get_classic_session(false).await {
             warn!("Classic API indisponible : {}", err);
-            return ClassicTelemetry {
-                enabled: true,
-                connected: false,
-                error: Some(err),
-                ..ClassicTelemetry::default()
-            };
+            return (
+                ClassicTelemetry {
+                    enabled: true,
+                    connected: false,
+                    error: Some(err),
+                    ..ClassicTelemetry::default()
+                },
+                HashMap::new(),
+            );
         }
 
         let (dev_res, sta_res, rogue_res) = tokio::join!(
@@ -490,12 +507,15 @@ impl UnifiClient {
             Ok(v) => v,
             Err(err) => {
                 warn!("Classic stat/device en erreur : {}", err);
-                return ClassicTelemetry {
-                    enabled: true,
-                    connected: false,
-                    error: Some(err),
-                    ..ClassicTelemetry::default()
-                };
+                return (
+                    ClassicTelemetry {
+                        enabled: true,
+                        connected: false,
+                        error: Some(err),
+                        ..ClassicTelemetry::default()
+                    },
+                    HashMap::new(),
+                );
             }
         };
 
@@ -503,7 +523,7 @@ impl UnifiClient {
         let raw_rogues = rogue_res.unwrap_or_default();
 
         let radios = parse_classic_radios(&raw_devs);
-        let (wireless_clients_count, avg_signal_dbm, sticky_clients) =
+        let (wireless_clients_count, avg_signal_dbm, sticky_clients, sta_map) =
             parse_classic_stas(&raw_stas);
         let neighbor_aps = parse_classic_rogues(&raw_rogues);
 
@@ -514,17 +534,20 @@ impl UnifiClient {
             Some((util_vals.iter().sum::<f64>() / util_vals.len() as f64 * 10.0).round() / 10.0)
         };
 
-        ClassicTelemetry {
-            enabled: true,
-            connected: true,
-            error: None,
-            radios,
-            wireless_clients_count,
-            avg_signal_dbm,
-            avg_channel_util_pct,
-            sticky_clients,
-            neighbor_aps,
-        }
+        (
+            ClassicTelemetry {
+                enabled: true,
+                connected: true,
+                error: None,
+                radios,
+                wireless_clients_count,
+                avg_signal_dbm,
+                avg_channel_util_pct,
+                sticky_clients,
+                neighbor_aps,
+            },
+            sta_map,
+        )
     }
 
     pub async fn fetch_snapshot(
@@ -561,7 +584,7 @@ impl UnifiClient {
         let networks_path = format!("sites/{}/networks?limit=200", site_id);
         let wifi_path = format!("sites/{}/wifi/broadcasts?limit=200", site_id);
 
-        let (info_res, dev_res, cli_res, net_res, wifi_res, classic) = tokio::join!(
+        let (info_res, dev_res, cli_res, net_res, wifi_res, (classic, sta_map)) = tokio::join!(
             self.get_v1("info"),
             self.fetch_list(&devices_path),
             self.fetch_list(&clients_path),
@@ -615,7 +638,20 @@ impl UnifiClient {
             wifis.push(wifi);
         }
 
-        let clients = raw_clients.iter().map(parse_client).collect();
+        let clients = raw_clients
+            .iter()
+            .map(|raw| {
+                let mut c = parse_client(raw);
+                if let Some(meta) = sta_map.get(&c.mac.to_ascii_lowercase()) {
+                    c.signal_dbm = meta.signal_dbm;
+                    c.essid = meta.essid.clone();
+                    c.band = meta.band.clone();
+                    c.ap_mac = meta.ap_mac.clone();
+                    c.satisfaction = meta.satisfaction;
+                }
+                c
+            })
+            .collect();
 
         Ok(SiteSnapshot {
             application_version,
@@ -737,13 +773,40 @@ fn build_mock_snapshot(site_override: Option<&str>) -> SiteSnapshot {
                     mlo_enabled: Some(false),
                 },
             ],
-            clients: (1..=14)
-                .map(|i| ClientInfo {
-                    id: format!("mock-sc-{}", i),
-                    name: format!("appareil-atelier-{:02}", i),
-                    ip: format!("10.20.0.{}", 20 + i),
-                    mac: format!("aa:bb:cc:20:00:{:02x}", i),
-                    connection_type: if i % 3 == 0 { "WIRED" } else { "WIRELESS" }.to_string(),
+            clients: (1i32..=14)
+                .map(|i| {
+                    let wired = i % 3 == 0;
+                    ClientInfo {
+                        id: format!("mock-sc-{}", i),
+                        name: format!("appareil-atelier-{:02}", i),
+                        ip: format!("10.20.0.{}", 20 + i),
+                        mac: format!("aa:bb:cc:20:00:{:02x}", i),
+                        connection_type: if wired { "WIRED" } else { "WIRELESS" }.to_string(),
+                        signal_dbm: if wired { None } else { Some(-54 - (i % 12)) },
+                        essid: if wired {
+                            None
+                        } else {
+                            Some(
+                                if i % 4 == 0 {
+                                    "Atelier-IoT"
+                                } else {
+                                    "Atelier-5G"
+                                }
+                                .to_string(),
+                            )
+                        },
+                        band: if wired {
+                            None
+                        } else {
+                            Some(if i % 4 == 0 { "2.4 GHz" } else { "5 GHz" }.to_string())
+                        },
+                        ap_mac: if wired {
+                            None
+                        } else {
+                            Some("70:a7:41:00:02:01".to_string())
+                        },
+                        satisfaction: if wired { None } else { Some(94) },
+                    }
                 })
                 .collect(),
             classic: ClassicTelemetry {
@@ -898,13 +961,75 @@ fn build_mock_snapshot(site_override: Option<&str>) -> SiteSnapshot {
                 mlo_enabled: Some(false),
             },
         ],
-        clients: (1..=28)
-            .map(|i| ClientInfo {
-                id: format!("mock-c-{}", i),
-                name: format!("client-demo-{:02}", i),
-                ip: format!("192.168.1.{}", 30 + i),
-                mac: format!("aa:bb:cc:10:00:{:02x}", i),
-                connection_type: if i % 4 == 0 { "WIRED" } else { "WIRELESS" }.to_string(),
+        clients: (1i32..=28)
+            .map(|i| {
+                let wired = i % 4 == 0;
+                let is_sticky = i == 7;
+                ClientInfo {
+                    id: format!("mock-c-{}", i),
+                    name: if is_sticky {
+                        "Sonnette-Entree".to_string()
+                    } else {
+                        format!("client-demo-{:02}", i)
+                    },
+                    ip: format!("192.168.1.{}", 30 + i),
+                    mac: if is_sticky {
+                        "dc:a6:32:11:22:33".to_string()
+                    } else {
+                        format!("aa:bb:cc:10:00:{:02x}", i)
+                    },
+                    connection_type: if wired { "WIRED" } else { "WIRELESS" }.to_string(),
+                    signal_dbm: if wired {
+                        None
+                    } else if is_sticky {
+                        Some(-81)
+                    } else {
+                        Some(-56 - (i % 16))
+                    },
+                    essid: if wired {
+                        None
+                    } else {
+                        Some(
+                            if is_sticky || i % 3 == 0 {
+                                "Maison-IoT"
+                            } else {
+                                "Maison"
+                            }
+                            .to_string(),
+                        )
+                    },
+                    band: if wired {
+                        None
+                    } else {
+                        Some(
+                            if is_sticky || i % 3 == 0 {
+                                "2.4 GHz"
+                            } else {
+                                "5 GHz"
+                            }
+                            .to_string(),
+                        )
+                    },
+                    ap_mac: if wired {
+                        None
+                    } else {
+                        Some(
+                            if i % 2 == 0 {
+                                "70:a7:41:00:01:02"
+                            } else {
+                                "70:a7:41:00:01:01"
+                            }
+                            .to_string(),
+                        )
+                    },
+                    satisfaction: if wired {
+                        None
+                    } else if is_sticky {
+                        Some(54)
+                    } else {
+                        Some(92)
+                    },
+                }
             })
             .collect(),
         classic: ClassicTelemetry {
@@ -1119,10 +1244,18 @@ fn parse_classic_radios(raw_devs: &[Value]) -> Vec<RadioInfo> {
     radios
 }
 
-fn parse_classic_stas(raw_stas: &[Value]) -> (usize, Option<f64>, Vec<StickyClient>) {
+fn parse_classic_stas(
+    raw_stas: &[Value],
+) -> (
+    usize,
+    Option<f64>,
+    Vec<StickyClient>,
+    HashMap<String, StaRadioMeta>,
+) {
     let mut wireless_count = 0usize;
     let mut signals: Vec<i32> = Vec::new();
     let mut sticky: Vec<StickyClient> = Vec::new();
+    let mut sta_map: HashMap<String, StaRadioMeta> = HashMap::new();
 
     for sta in raw_stas {
         if sta.get("is_wired").and_then(Value::as_bool) == Some(true) {
@@ -1130,20 +1263,39 @@ fn parse_classic_stas(raw_stas: &[Value]) -> (usize, Option<f64>, Vec<StickyClie
         }
         wireless_count += 1;
 
+        let mac = str_field(sta, &["mac"]).unwrap_or_default();
         let signal = val_to_i32(sta.get("signal")).filter(|&s| s < 0 && s > -110);
+        let essid = str_field(sta, &["essid"]);
+        let band = str_field(sta, &["radio"]).map(|r| map_band(&r));
+        let ap_mac = str_field(sta, &["ap_mac"]);
+        let satisfaction = val_to_u32(sta.get("satisfaction"));
+
+        if !mac.is_empty() {
+            sta_map.insert(
+                mac.to_ascii_lowercase(),
+                StaRadioMeta {
+                    signal_dbm: signal,
+                    essid: essid.clone(),
+                    band: band.clone(),
+                    ap_mac: ap_mac.clone(),
+                    satisfaction,
+                },
+            );
+        }
+
         if let Some(sig) = signal {
             signals.push(sig);
             if sig < -75 {
                 sticky.push(StickyClient {
                     name: str_field(sta, &["name", "hostname", "mac"])
                         .unwrap_or_else(|| "Client".to_string()),
-                    mac: str_field(sta, &["mac"]).unwrap_or_default(),
-                    essid: str_field(sta, &["essid"]).unwrap_or_else(|| "-".to_string()),
-                    band: map_band(&str_field(sta, &["radio"]).unwrap_or_default()),
+                    mac,
+                    essid: essid.unwrap_or_else(|| "-".to_string()),
+                    band: band.unwrap_or_else(|| "-".to_string()),
                     channel: val_to_u32(sta.get("channel")),
                     signal_dbm: sig,
-                    ap_mac: str_field(sta, &["ap_mac"]).unwrap_or_default(),
-                    satisfaction: val_to_u32(sta.get("satisfaction")),
+                    ap_mac: ap_mac.unwrap_or_default(),
+                    satisfaction,
                 });
             }
         }
@@ -1158,7 +1310,7 @@ fn parse_classic_stas(raw_stas: &[Value]) -> (usize, Option<f64>, Vec<StickyClie
         Some(((sum as f64 / signals.len() as f64) * 10.0).round() / 10.0)
     };
 
-    (wireless_count, avg_signal, sticky)
+    (wireless_count, avg_signal, sticky, sta_map)
 }
 
 fn parse_classic_rogues(raw_rogues: &[Value]) -> Vec<NeighborAp> {
@@ -1341,5 +1493,10 @@ fn parse_client(raw: &Value) -> ClientInfo {
         ip: str_field(raw, &["ipAddress", "ip"]).unwrap_or_default(),
         mac: str_field(raw, &["macAddress", "mac"]).unwrap_or_default(),
         connection_type: str_field(raw, &["type"]).unwrap_or_else(|| "UNKNOWN".to_string()),
+        signal_dbm: None,
+        essid: None,
+        band: None,
+        ap_mac: None,
+        satisfaction: None,
     }
 }

@@ -6,8 +6,11 @@
 .env.*
 !.env.example
 .DS_Store
+frontend/node_modules
+frontend/dist
 publish-github.sh
 setup-compagnon.sh
 upgrade-v0.2.sh
 upgrade-v0.3.sh
 upgrade-v0.4.sh
+upgrade-v0.5.sh

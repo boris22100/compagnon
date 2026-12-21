@@ -1,4 +1,5 @@
 mod analytics;
+mod assets;
 mod audit;
 mod blueprint;
 mod db;
@@ -16,7 +17,7 @@ use axum::{
     extract::{Query, State},
     http::header::{CONTENT_DISPOSITION, CONTENT_TYPE},
     http::StatusCode,
-    response::{Html, IntoResponse},
+    response::IntoResponse,
     routing::{get, post},
     Json, Router,
 };
@@ -34,8 +35,6 @@ use crate::metrics::render_prometheus;
 use crate::notify::Notifier;
 use crate::unifi::{SiteSnapshot, UnifiClient};
 use crate::ws::{spawn_ws_listener, WsStatus};
-
-const INDEX_HTML: &str = include_str!("../static/index.html");
 
 #[derive(Clone)]
 struct AppState {
@@ -69,7 +68,6 @@ fn can_track_config_changes(snapshot: &SiteSnapshot) -> bool {
 async fn main() {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
-    // Mode HEALTHCHECK intégré au binaire (aucun curl/wget requis dans Docker)
     if std::env::args().any(|a| a == "--healthcheck") {
         let port: u16 = std::env::var("PORT")
             .ok()
@@ -117,10 +115,8 @@ async fn main() {
         poll_interval_secs,
     };
 
-    // 1. Flux WebSocket UniFi temps réel (si Classic API ou UNIFI_MOCK=true)
     spawn_ws_listener(unifi, db, notifier, ws_status);
 
-    // 2. Collecteur périodique + déclenchement d'alertes
     if state.unifi.is_configured() {
         let bg_state = state.clone();
         tokio::spawn(async move {
@@ -144,7 +140,6 @@ async fn main() {
                             .db
                             .save_audit_snapshot(&report, can_track_config_changes(&snapshot));
 
-                        // Alertes proactives sur constats critiques/warning
                         for f in &report.findings {
                             if f.severity == "critical" || f.severity == "warning" {
                                 let key = format!("finding:{}:{}", report.site_name, f.id);
@@ -162,7 +157,6 @@ async fn main() {
                             }
                         }
 
-                        // Alertes proactives sur anomalies Z-score et dégradations Avant/Après
                         let hist = bg_state
                             .db
                             .snapshots_last_days_asc(7, Some(&report.site_name));
@@ -220,7 +214,7 @@ async fn main() {
 
     let is_mock = state.unifi.is_mock();
     let app = Router::new()
-        .route("/", get(index))
+        .route("/", get(assets::serve_index))
         .route("/metrics", get(prometheus_metrics))
         .route("/api/health", get(health))
         .route("/api/sites", get(list_sites))
@@ -234,6 +228,7 @@ async fn main() {
         .route("/api/notify/test", post(test_notify))
         .route("/api/blueprint", post(create_blueprint))
         .route("/api/blueprint/latest", get(latest_blueprint))
+        .fallback(assets::serve_spa)
         .with_state(state);
 
     let port: u16 = std::env::var("PORT")
@@ -255,10 +250,6 @@ async fn main() {
     axum::serve(listener, app)
         .await
         .expect("Erreur serveur HTTP");
-}
-
-async fn index() -> Html<&'static str> {
-    Html(INDEX_HTML)
 }
 
 async fn prometheus_metrics(State(state): State<AppState>) -> impl IntoResponse {
