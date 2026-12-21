@@ -19,6 +19,9 @@ use crate::db::Db;
 use crate::notify::Notifier;
 use crate::unifi::UnifiClient;
 
+const STABLE_CONNECTION_SECS: u64 = 60;
+const MAX_BACKOFF_SECS: u64 = 300;
+
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct WsStatus {
     pub enabled: bool,
@@ -139,7 +142,6 @@ impl EventDetector {
             let lower_key = key.to_ascii_lowercase();
             let lower_msg = msg.to_ascii_lowercase();
 
-            // 1. Radar DFS / saut de canal forcé
             if lower_key.contains("radar")
                 || lower_msg.contains("radar")
                 || (lower_key.contains("channel") && lower_msg.contains("dfs"))
@@ -161,7 +163,6 @@ impl EventDetector {
                 continue;
             }
 
-            // 2. Perte de contact ou redémarrage matériel UniFi
             if lower_key.contains("lost_contact")
                 || key == "EVT_AP_Disconnected"
                 || key == "EVT_SW_Disconnected"
@@ -196,7 +197,6 @@ impl EventDetector {
                 continue;
             }
 
-            // 3. Roaming ping-pong (>= 4 roams en 10 min)
             if key == "EVT_WU_Roam" || key == "EVT_WU_RoamRadio" {
                 let track_key = mac.clone().unwrap_or_else(|| client_label.clone());
                 let q = self.roam_history.entry(track_key.clone()).or_default();
@@ -225,7 +225,6 @@ impl EventDetector {
                 continue;
             }
 
-            // 4. Boucle de déconnexion client / IoT (>= 5 déconnexions en 15 min)
             if key == "EVT_WU_Disconnected" || key == "EVT_WG_Disconnected" {
                 let track_key = mac.clone().unwrap_or_else(|| client_label.clone());
                 let q = self
@@ -321,14 +320,10 @@ pub fn spawn_ws_listener(
         let mut detector = EventDetector::default();
 
         loop {
-            let (site_ref, site_name) = match unifi.list_sites().await {
+            let (v1_ref, site_name) = match unifi.list_sites().await {
                 Ok(sites) => {
                     if let Some(first) = sites.first() {
-                        let r = unifi
-                            .classic_site_override()
-                            .unwrap_or(&first.internal_ref)
-                            .to_string();
-                        (r, first.name.clone())
+                        (first.internal_ref.clone(), first.name.clone())
                     } else {
                         ("default".to_string(), "Default".to_string())
                     }
@@ -336,7 +331,22 @@ pub fn spawn_ws_listener(
                 Err(_) => ("default".to_string(), "Default".to_string()),
             };
 
-            let session = match unifi.get_classic_session(false).await {
+            let site_slug = match unifi.resolve_classic_site(&v1_ref, &site_name).await {
+                Ok(slug) => slug,
+                Err(err) => {
+                    {
+                        let mut st = status.lock().await;
+                        st.connected = false;
+                        st.last_error = Some(err.clone());
+                    }
+                    warn!("WS UniFi en attente de résolution site/session : {}", err);
+                    tokio::time::sleep(Duration::from_secs(backoff_secs)).await;
+                    backoff_secs = (backoff_secs * 2).min(MAX_BACKOFF_SECS);
+                    continue;
+                }
+            };
+
+            let session = match unifi.get_classic_session(None).await {
                 Ok(s) => s,
                 Err(err) => {
                     {
@@ -346,7 +356,7 @@ pub fn spawn_ws_listener(
                     }
                     warn!("WS UniFi en attente de session Classic : {}", err);
                     tokio::time::sleep(Duration::from_secs(backoff_secs)).await;
-                    backoff_secs = (backoff_secs * 2).min(60);
+                    backoff_secs = (backoff_secs * 2).min(MAX_BACKOFF_SECS);
                     continue;
                 }
             };
@@ -364,12 +374,12 @@ pub fn spawn_ws_listener(
             };
 
             let ws_url = if session.is_unifi_os {
-                format!("{}/proxy/network/wss/s/{}/events", ws_base, site_ref)
+                format!("{}/proxy/network/wss/s/{}/events", ws_base, site_slug)
             } else {
-                format!("{}/wss/s/{}/events", ws_base, site_ref)
+                format!("{}/wss/s/{}/events", ws_base, site_slug)
             };
 
-            let mut req = match ws_url.clone().into_client_request() {
+            let mut req = match ws_url.into_client_request() {
                 Ok(r) => r,
                 Err(err) => {
                     warn!("URL WebSocket UniFi invalide : {}", err);
@@ -385,8 +395,11 @@ pub fn spawn_ws_listener(
             let connector = build_ws_connector(unifi.insecure_tls());
             match connect_async_tls_with_config(req, None, false, connector).await {
                 Ok((ws_stream, _)) => {
-                    info!("Flux WebSocket UniFi connecté (site='{}')", site_name);
-                    backoff_secs = 5;
+                    let connected_at = Instant::now();
+                    info!(
+                        "Flux WebSocket UniFi connecté (site='{}', slug='{}')",
+                        site_name, site_slug
+                    );
                     {
                         let mut st = status.lock().await;
                         st.connected = true;
@@ -438,7 +451,12 @@ pub fn spawn_ws_listener(
                             Ok(Message::Ping(p)) => {
                                 let _ = write.send(Message::Pong(p)).await;
                             }
-                            Ok(Message::Close(_)) => break,
+                            Ok(Message::Close(frame)) => {
+                                warn!("Flux WebSocket UniFi fermé par le serveur : {:?}", frame);
+                                let mut st = status.lock().await;
+                                st.last_error = Some(format!("Close: {:?}", frame));
+                                break;
+                            }
                             Err(err) => {
                                 warn!("Flux WebSocket UniFi interrompu : {}", err);
                                 let mut st = status.lock().await;
@@ -451,21 +469,37 @@ pub fn spawn_ws_listener(
 
                     let mut st = status.lock().await;
                     st.connected = false;
+                    drop(st);
+
+                    if connected_at.elapsed() >= Duration::from_secs(STABLE_CONNECTION_SECS) {
+                        backoff_secs = 5;
+                    } else {
+                        backoff_secs = (backoff_secs * 2).min(MAX_BACKOFF_SECS);
+                    }
                 }
                 Err(err) => {
-                    warn!("Échec connexion WebSocket UniFi : {}", err);
+                    let msg = err.to_string();
+                    warn!(
+                        "Échec connexion WebSocket UniFi (slug='{}') : {}",
+                        site_slug, msg
+                    );
                     {
                         let mut st = status.lock().await;
                         st.connected = false;
-                        st.last_error = Some(err.to_string());
+                        st.last_error = Some(msg.clone());
                     }
-                    // Force le renouvellement de session au prochain essai
-                    let _ = unifi.get_classic_session(true).await;
+                    let is_site_or_perm =
+                        msg.contains("NoSiteContext") || msg.contains("NoPermission");
+                    if msg.contains("401") && !is_site_or_perm {
+                        unifi
+                            .invalidate_classic_session(&session.cookie_header)
+                            .await;
+                    }
+                    backoff_secs = (backoff_secs * 2).min(MAX_BACKOFF_SECS);
                 }
             }
 
             tokio::time::sleep(Duration::from_secs(backoff_secs)).await;
-            backoff_secs = (backoff_secs * 2).min(60);
         }
     });
 }

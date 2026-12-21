@@ -5,6 +5,13 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le ve
 
 ## [Unreleased]
 
+## [0.6.4] - 2026-12-21
+
+### Fixed
+- **Classic API `api.err.NoSiteContext` :** résolution automatique du slug interne de site depuis `GET /api/self/sites` (avec correspondance insensible à la casse sur `name` / `desc` et repli sur l'unique site disponible), partagée entre la collecte REST et le flux WebSocket.
+- **Anti-tempête `401` / `429` :** authentification Classic *single-flight* sous verrou, transmission de l'en-tête `X-CSRF-Token`, filtrage des cookies vides, aucun re-login sur `NoSiteContext` / `NoPermission`, pause automatique `Retry-After` en cas de `HTTP 429` et journalisation du corps d'erreur HTTP.
+- **WebSocket UniFi (`src/ws.rs`) :** vrai *backoff* exponentiel (reset uniquement après 60 s de connexion stable, plafond 300 s) et journalisation des trames `Close` du serveur.
+
 ## [0.6.3] - 2026-12-21
 
 ### Added
@@ -96,7 +103,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le ve
 ### Added
 - Socle backend Rust (`axum`, `tokio`, `reqwest`/`rustls`, `rusqlite` WAL), entonnoir v0.1 et workflows CI/sécurité.
 
-[Unreleased]: https://github.com/boris22100/compagnon/compare/v0.6.3...HEAD
+[Unreleased]: https://github.com/boris22100/compagnon/compare/v0.6.4...HEAD
+[0.6.4]: https://github.com/boris22100/compagnon/compare/v0.6.3...v0.6.4
 [0.6.3]: https://github.com/boris22100/compagnon/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/boris22100/compagnon/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/boris22100/compagnon/compare/v0.6.0...v0.6.1

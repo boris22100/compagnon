@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use reqwest::header::{HeaderMap, SET_COOKIE};
+use reqwest::header::{HeaderMap, RETRY_AFTER, SET_COOKIE};
 use serde::Serialize;
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
@@ -15,7 +15,21 @@ use crate::security::{
 #[derive(Clone)]
 pub struct ClassicSession {
     pub cookie_header: String,
+    pub csrf_token: Option<String>,
     pub is_unifi_os: bool,
+}
+
+#[derive(Debug, Clone)]
+struct ClassicSite {
+    name: String,
+    desc: String,
+}
+
+#[derive(Default)]
+struct ClassicAuthState {
+    session: Option<ClassicSession>,
+    sites_cache: Option<Vec<ClassicSite>>,
+    cooldown_until: Option<Instant>,
 }
 
 #[derive(Clone)]
@@ -29,7 +43,7 @@ pub struct UnifiClient {
     classic_user: Option<String>,
     classic_password: Option<String>,
     classic_site_override: Option<String>,
-    classic_session: Arc<Mutex<Option<ClassicSession>>>,
+    classic_auth: Arc<Mutex<ClassicAuthState>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -222,7 +236,7 @@ impl UnifiClient {
             classic_user,
             classic_password,
             classic_site_override,
-            classic_session: Arc::new(Mutex::new(None)),
+            classic_auth: Arc::new(Mutex::new(ClassicAuthState::default())),
         }
     }
 
@@ -247,10 +261,6 @@ impl UnifiClient {
 
     pub fn insecure_tls(&self) -> bool {
         self.insecure_tls
-    }
-
-    pub fn classic_site_override(&self) -> Option<&str> {
-        self.classic_site_override.as_deref()
     }
 
     async fn get_v1(&self, path: &str) -> Result<(u16, Value), String> {
@@ -360,11 +370,11 @@ impl UnifiClient {
         }
     }
 
-    async fn classic_login(&self) -> Result<ClassicSession, String> {
+    async fn classic_login(&self) -> Result<ClassicSession, (String, Option<u64>)> {
         let (Some(url), Some(user), Some(pass)) =
             (&self.base_url, &self.classic_user, &self.classic_password)
         else {
-            return Err("Identifiants Classic API non configurés".to_string());
+            return Err(("Identifiants Classic API non configurés".to_string(), None));
         };
 
         let payload = json!({
@@ -380,17 +390,34 @@ impl UnifiClient {
             .json(&payload)
             .send()
             .await
-            .map_err(|e| format!("Échec connexion Classic API : {}", e))?;
+            .map_err(|e| (format!("Échec connexion Classic API : {}", e), None))?;
 
         let status = resp.status().as_u16();
         if (200..300).contains(&status) {
-            let cookie = extract_cookie_header(resp.headers())
-                .ok_or_else(|| "Cookie de session absent de /api/auth/login".to_string())?;
+            let cookie = extract_cookie_header(resp.headers()).ok_or_else(|| {
+                (
+                    "Cookie de session absent de /api/auth/login".to_string(),
+                    None,
+                )
+            })?;
+            let csrf_token = extract_csrf_token(resp.headers());
             info!("Session Classic API (UniFi OS, lecture seule) établie");
             return Ok(ClassicSession {
                 cookie_header: cookie,
+                csrf_token,
                 is_unifi_os: true,
             });
+        }
+
+        if status == 429 {
+            let wait = parse_retry_after(resp.headers());
+            return Err((
+                format!(
+                    "Authentification Classic API refusée (HTTP 429, pause {}s)",
+                    wait
+                ),
+                Some(wait),
+            ));
         }
 
         if status == 404 {
@@ -401,80 +428,241 @@ impl UnifiClient {
                 .json(&payload)
                 .send()
                 .await
-                .map_err(|e| format!("Échec connexion Classic API legacy : {}", e))?;
-            if resp2.status().is_success() {
+                .map_err(|e| (format!("Échec connexion Classic API legacy : {}", e), None))?;
+            let status2 = resp2.status().as_u16();
+            if (200..300).contains(&status2) {
                 let cookie = extract_cookie_header(resp2.headers())
-                    .ok_or_else(|| "Cookie de session absent de /api/login".to_string())?;
+                    .ok_or_else(|| ("Cookie de session absent de /api/login".to_string(), None))?;
+                let csrf_token = extract_csrf_token(resp2.headers());
                 info!("Session Classic API (standalone, lecture seule) établie");
                 return Ok(ClassicSession {
                     cookie_header: cookie,
+                    csrf_token,
                     is_unifi_os: false,
                 });
             }
-            return Err(format!(
-                "Authentification Classic API refusée (HTTP {})",
-                resp2.status().as_u16()
+            if status2 == 429 {
+                let wait = parse_retry_after(resp2.headers());
+                return Err((
+                    format!(
+                        "Authentification Classic API legacy refusée (HTTP 429, pause {}s)",
+                        wait
+                    ),
+                    Some(wait),
+                ));
+            }
+            return Err((
+                format!("Authentification Classic API refusée (HTTP {})", status2),
+                None,
             ));
         }
 
-        Err(format!(
-            "Authentification Classic API refusée (HTTP {})",
-            status
+        Err((
+            format!("Authentification Classic API refusée (HTTP {})", status),
+            None,
         ))
     }
 
-    pub async fn get_classic_session(&self, force_refresh: bool) -> Result<ClassicSession, String> {
-        let mut guard = self.classic_session.lock().await;
-        if !force_refresh {
-            if let Some(ref session) = *guard {
-                return Ok(session.clone());
+    pub async fn get_classic_session(
+        &self,
+        failed_cookie: Option<&str>,
+    ) -> Result<ClassicSession, String> {
+        let mut state = self.classic_auth.lock().await;
+        let now = Instant::now();
+        if let Some(until) = state.cooldown_until {
+            if until > now {
+                let rem = until.duration_since(now).as_secs().max(1);
+                return Err(format!(
+                    "Classic API en pause après HTTP 429 ({}s restantes)",
+                    rem
+                ));
+            }
+            state.cooldown_until = None;
+        }
+
+        if let Some(ref existing) = state.session {
+            match failed_cookie {
+                None => return Ok(existing.clone()),
+                Some(bad) if existing.cookie_header != bad => return Ok(existing.clone()),
+                Some(_) => {}
             }
         }
-        let session = self.classic_login().await?;
-        *guard = Some(session.clone());
-        Ok(session)
+
+        match self.classic_login().await {
+            Ok(session) => {
+                state.session = Some(session.clone());
+                state.sites_cache = None;
+                state.cooldown_until = None;
+                Ok(session)
+            }
+            Err((err, retry_after)) => {
+                if let Some(secs) = retry_after {
+                    state.cooldown_until = Some(Instant::now() + Duration::from_secs(secs));
+                    state.session = None;
+                    state.sites_cache = None;
+                }
+                Err(err)
+            }
+        }
+    }
+
+    pub async fn invalidate_classic_session(&self, bad_cookie: &str) {
+        let mut state = self.classic_auth.lock().await;
+        if state
+            .session
+            .as_ref()
+            .is_some_and(|s| s.cookie_header == bad_cookie)
+        {
+            state.session = None;
+            state.sites_cache = None;
+        }
+    }
+
+    async fn classic_get_url(
+        &self,
+        session: &ClassicSession,
+        api_path: &str,
+    ) -> Result<Vec<Value>, (u16, String)> {
+        let url = self
+            .base_url
+            .as_deref()
+            .ok_or_else(|| (0, "UNIFI_URL manquant".to_string()))?;
+        let endpoint = if session.is_unifi_os {
+            format!("{}/proxy/network/api/{}", url, api_path)
+        } else {
+            format!("{}/api/{}", url, api_path)
+        };
+
+        let mut req = self
+            .http
+            .get(&endpoint)
+            .header("Cookie", &session.cookie_header)
+            .header("Accept", "application/json");
+        if let Some(ref csrf) = session.csrf_token {
+            req = req.header("X-CSRF-Token", csrf);
+        }
+
+        let resp = req.send().await.map_err(|e| (0, e.to_string()))?;
+        let status = resp.status().as_u16();
+        if !(200..300).contains(&status) {
+            let body_txt = resp.text().await.unwrap_or_default();
+            let clean: String = body_txt
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(200)
+                .collect();
+            let msg = if clean.is_empty() {
+                format!("Classic API '{}' -> HTTP {}", api_path, status)
+            } else {
+                format!("Classic API '{}' -> HTTP {}: {}", api_path, status, clean)
+            };
+            return Err((status, msg));
+        }
+
+        let body: Value = resp
+            .json()
+            .await
+            .map_err(|e| (status, format!("JSON invalide sur '{}': {}", api_path, e)))?;
+        let items = body
+            .get("data")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        Ok(items)
+    }
+
+    pub async fn resolve_classic_site(
+        &self,
+        v1_internal_ref: &str,
+        v1_site_name: &str,
+    ) -> Result<String, String> {
+        let _ = self.get_classic_session(None).await?;
+
+        let cached = {
+            let state = self.classic_auth.lock().await;
+            state.sites_cache.clone()
+        };
+
+        let sites = if let Some(list) = cached {
+            list
+        } else {
+            let mut failed_cookie: Option<String> = None;
+            let mut loaded: Option<Vec<ClassicSite>> = None;
+            for attempt in 0..2 {
+                let session = self.get_classic_session(failed_cookie.as_deref()).await?;
+                match self.classic_get_url(&session, "self/sites").await {
+                    Ok(raw) => {
+                        let parsed = parse_classic_sites(&raw);
+                        if !parsed.is_empty() {
+                            let mut state = self.classic_auth.lock().await;
+                            state.sites_cache = Some(parsed.clone());
+                            loaded = Some(parsed);
+                        }
+                        break;
+                    }
+                    Err((status, msg)) => {
+                        let is_site_or_perm =
+                            msg.contains("NoSiteContext") || msg.contains("NoPermission");
+                        if status == 401 && !is_site_or_perm && attempt == 0 {
+                            failed_cookie = Some(session.cookie_header);
+                            continue;
+                        }
+                        warn!(
+                            "Lecture Classic self/sites impossible ({}), repli sur le slug configuré",
+                            msg
+                        );
+                        break;
+                    }
+                }
+            }
+            loaded.unwrap_or_default()
+        };
+
+        if sites.is_empty() {
+            return Ok(self
+                .classic_site_override
+                .as_deref()
+                .unwrap_or(v1_internal_ref)
+                .to_string());
+        }
+
+        let (slug, used_fallback) = select_classic_site_slug(
+            &sites,
+            self.classic_site_override.as_deref(),
+            v1_internal_ref,
+            v1_site_name,
+        )?;
+        if used_fallback {
+            warn!(
+                "Slug Classic demandé ('{}' / '{}') introuvable dans /self/sites ; utilisation de l'unique site retourné : '{}'",
+                self.classic_site_override.as_deref().unwrap_or(v1_internal_ref),
+                v1_site_name,
+                slug
+            );
+        }
+        Ok(slug)
     }
 
     async fn classic_get_data(&self, site_ref: &str, resource: &str) -> Result<Vec<Value>, String> {
-        let url = self
-            .base_url
-            .as_ref()
-            .ok_or_else(|| "UNIFI_URL manquant".to_string())?;
+        let mut failed_cookie: Option<String> = None;
+        let api_path = format!("s/{}/{}", site_ref, resource);
 
         for attempt in 0..2 {
-            let session = self.get_classic_session(attempt > 0).await?;
-            let endpoint = if session.is_unifi_os {
-                format!("{}/proxy/network/api/s/{}/{}", url, site_ref, resource)
-            } else {
-                format!("{}/api/s/{}/{}", url, site_ref, resource)
-            };
-
-            let resp = self
-                .http
-                .get(&endpoint)
-                .header("Cookie", &session.cookie_header)
-                .header("Accept", "application/json")
-                .send()
-                .await
-                .map_err(|e| e.to_string())?;
-
-            let status = resp.status().as_u16();
-            if (status == 401 || status == 403) && attempt == 0 {
-                continue;
+            let session = self.get_classic_session(failed_cookie.as_deref()).await?;
+            match self.classic_get_url(&session, &api_path).await {
+                Ok(items) => return Ok(items),
+                Err((status, msg)) => {
+                    let is_site_or_perm =
+                        msg.contains("NoSiteContext") || msg.contains("NoPermission");
+                    if status == 401 && !is_site_or_perm && attempt == 0 {
+                        failed_cookie = Some(session.cookie_header);
+                        continue;
+                    }
+                    return Err(msg);
+                }
             }
-            if !(200..300).contains(&status) {
-                return Err(format!("Classic API '{}' -> HTTP {}", resource, status));
-            }
-            let body: Value = resp
-                .json()
-                .await
-                .map_err(|e| format!("JSON invalide sur '{}': {}", resource, e))?;
-            let items = body
-                .get("data")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            return Ok(items);
         }
 
         Err(format!("Session Classic API expirée sur '{}'", resource))
@@ -483,6 +671,7 @@ impl UnifiClient {
     async fn fetch_classic_telemetry(
         &self,
         site_internal_ref: &str,
+        site_name: &str,
     ) -> (
         ClassicTelemetry,
         HashMap<String, StaRadioMeta>,
@@ -496,37 +685,41 @@ impl UnifiClient {
             );
         }
 
-        let site_ref = self
-            .classic_site_override
-            .as_deref()
-            .unwrap_or(site_internal_ref);
-
-        if let Err(err) = self.get_classic_session(false).await {
-            warn!("Classic API indisponible : {}", err);
-            return (
-                ClassicTelemetry {
-                    enabled: true,
-                    connected: false,
-                    error: Some(err),
-                    ..ClassicTelemetry::default()
-                },
-                HashMap::new(),
-                SecurityTelemetry::default(),
-            );
-        }
+        let site_ref = match self
+            .resolve_classic_site(site_internal_ref, site_name)
+            .await
+        {
+            Ok(slug) => slug,
+            Err(err) => {
+                warn!("Classic API indisponible : {}", err);
+                return (
+                    ClassicTelemetry {
+                        enabled: true,
+                        connected: false,
+                        error: Some(err),
+                        ..ClassicTelemetry::default()
+                    },
+                    HashMap::new(),
+                    SecurityTelemetry::default(),
+                );
+            }
+        };
 
         let (dev_res, sta_res, rogue_res, setting_res, pf_res) = tokio::join!(
-            self.classic_get_data(site_ref, "stat/device"),
-            self.classic_get_data(site_ref, "stat/sta"),
-            self.classic_get_data(site_ref, "stat/rogueap"),
-            self.classic_get_data(site_ref, "rest/setting"),
-            self.classic_get_data(site_ref, "rest/portforward"),
+            self.classic_get_data(&site_ref, "stat/device"),
+            self.classic_get_data(&site_ref, "stat/sta"),
+            self.classic_get_data(&site_ref, "stat/rogueap"),
+            self.classic_get_data(&site_ref, "rest/setting"),
+            self.classic_get_data(&site_ref, "rest/portforward"),
         );
 
         let raw_devs = match dev_res {
             Ok(v) => v,
             Err(err) => {
-                warn!("Classic stat/device en erreur : {}", err);
+                warn!(
+                    "Classic stat/device en erreur (slug='{}') : {}",
+                    site_ref, err
+                );
                 return (
                     ClassicTelemetry {
                         enabled: true,
@@ -547,9 +740,27 @@ impl UnifiClient {
                 Vec::new()
             }
         };
-        let raw_rogues = rogue_res.unwrap_or_default();
-        let raw_settings = setting_res.unwrap_or_default();
-        let raw_pfs = pf_res.unwrap_or_default();
+        let raw_rogues = match rogue_res {
+            Ok(v) => v,
+            Err(err) => {
+                warn!("Classic stat/rogueap en erreur : {}", err);
+                Vec::new()
+            }
+        };
+        let raw_settings = match setting_res {
+            Ok(v) => v,
+            Err(err) => {
+                warn!("Classic rest/setting en erreur : {}", err);
+                Vec::new()
+            }
+        };
+        let raw_pfs = match pf_res {
+            Ok(v) => v,
+            Err(err) => {
+                warn!("Classic rest/portforward en erreur : {}", err);
+                Vec::new()
+            }
+        };
 
         let radios = parse_classic_radios(&raw_devs);
         let (wireless_clients_count, avg_signal_dbm, sticky_clients, sta_map) =
@@ -625,7 +836,7 @@ impl UnifiClient {
             self.fetch_list(&clients_path),
             self.fetch_list(&networks_path),
             self.fetch_list(&wifi_path),
-            self.fetch_classic_telemetry(&site_internal_ref),
+            self.fetch_classic_telemetry(&site_internal_ref, &site_name),
         );
 
         let (info_ok, application_version) = match info_res {
@@ -721,6 +932,69 @@ impl UnifiClient {
             security,
         })
     }
+}
+
+fn parse_classic_sites(items: &[Value]) -> Vec<ClassicSite> {
+    items
+        .iter()
+        .filter_map(|s| {
+            let name = str_field(s, &["name"])?;
+            let desc = str_field(s, &["desc"]).unwrap_or_else(|| name.clone());
+            Some(ClassicSite { name, desc })
+        })
+        .collect()
+}
+
+fn find_classic_site<'a>(sites: &'a [ClassicSite], target: &str) -> Option<&'a str> {
+    sites
+        .iter()
+        .find(|s| s.name == target)
+        .or_else(|| sites.iter().find(|s| s.name.eq_ignore_ascii_case(target)))
+        .or_else(|| sites.iter().find(|s| s.desc.eq_ignore_ascii_case(target)))
+        .map(|s| s.name.as_str())
+}
+
+fn select_classic_site_slug(
+    sites: &[ClassicSite],
+    override_ref: Option<&str>,
+    v1_internal_ref: &str,
+    v1_site_name: &str,
+) -> Result<(String, bool), String> {
+    if let Some(ov) = override_ref.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(name) = find_classic_site(sites, ov) {
+            return Ok((name.to_string(), false));
+        }
+    }
+    if !v1_internal_ref.trim().is_empty() {
+        if let Some(name) = find_classic_site(sites, v1_internal_ref.trim()) {
+            return Ok((name.to_string(), false));
+        }
+    }
+    if !v1_site_name.trim().is_empty() {
+        if let Some(name) = find_classic_site(sites, v1_site_name.trim()) {
+            return Ok((name.to_string(), false));
+        }
+    }
+    if sites.len() == 1 {
+        return Ok((sites[0].name.clone(), true));
+    }
+    let available: Vec<String> = sites
+        .iter()
+        .map(|s| format!("{} ({})", s.name, s.desc))
+        .collect();
+    Err(format!(
+        "Site Classic introuvable (sites disponibles : {})",
+        available.join(", ")
+    ))
+}
+
+fn parse_retry_after(headers: &HeaderMap) -> u64 {
+    headers
+        .get(RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .map(|secs| secs.clamp(30, 900))
+        .unwrap_or(120)
 }
 
 fn mock_sites() -> Vec<SiteInfo> {
@@ -1184,8 +1458,10 @@ fn extract_cookie_header(headers: &HeaderMap) -> Option<String> {
         if let Ok(s) = val.to_str() {
             if let Some(first) = s.split(';').next() {
                 let trimmed = first.trim();
-                if !trimmed.is_empty() && trimmed.contains('=') {
-                    pairs.push(trimmed.to_string());
+                if let Some((k, v)) = trimmed.split_once('=') {
+                    if !k.trim().is_empty() && !v.trim().is_empty() {
+                        pairs.push(trimmed.to_string());
+                    }
                 }
             }
         }
@@ -1195,6 +1471,15 @@ fn extract_cookie_header(headers: &HeaderMap) -> Option<String> {
     } else {
         Some(pairs.join("; "))
     }
+}
+
+fn extract_csrf_token(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get("x-csrf-token")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
 }
 
 fn normalize_mac(mac: &str) -> String {
@@ -1330,7 +1615,6 @@ fn parse_classic_stas(
         let oui = str_field(sta, &["oui"]);
         let network = str_field(sta, &["network"]);
         let is_wired = sta.get("is_wired").and_then(Value::as_bool) == Some(true);
-
         let ip = str_field(sta, &["ip", "last_ip"]).unwrap_or_default();
         let norm_mac = normalize_mac(&mac);
 
@@ -1399,7 +1683,7 @@ fn parse_classic_stas(
                     mac,
                     essid: essid.unwrap_or_else(|| "-".to_string()),
                     band: band.unwrap_or_else(|| "-".to_string()),
-                    channel: val_to_u32(sta.get("channel")),
+                    channel,
                     signal_dbm: sig,
                     ap_mac: ap_mac.unwrap_or_default(),
                     satisfaction,
@@ -1607,5 +1891,63 @@ fn parse_client(raw: &Value) -> ClientInfo {
         satisfaction: None,
         oui: None,
         network: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use reqwest::header::HeaderValue;
+
+    #[test]
+    fn resolves_classic_site_slug_safely() {
+        let sites = vec![ClassicSite {
+            name: "default".to_string(),
+            desc: "Default".to_string(),
+        }];
+        assert_eq!(
+            select_classic_site_slug(&sites, Some("Default"), "default", "Default").unwrap(),
+            ("default".to_string(), false)
+        );
+        assert_eq!(
+            select_classic_site_slug(&sites, Some("mauvais-slug"), "mauvais", "Maison").unwrap(),
+            ("default".to_string(), true)
+        );
+
+        let multi = vec![
+            ClassicSite {
+                name: "default".to_string(),
+                desc: "Maison".to_string(),
+            },
+            ClassicSite {
+                name: "m8en8ejk".to_string(),
+                desc: "Atelier".to_string(),
+            },
+        ];
+        assert_eq!(
+            select_classic_site_slug(&multi, None, "wrong", "Atelier").unwrap(),
+            ("m8en8ejk".to_string(), false)
+        );
+        assert!(select_classic_site_slug(&multi, None, "unknown", "Autre").is_err());
+    }
+
+    #[test]
+    fn filters_empty_cookies_and_extracts_csrf() {
+        let mut headers = HeaderMap::new();
+        headers.append(
+            SET_COOKIE,
+            HeaderValue::from_static("EMPTY=; Path=/; HttpOnly"),
+        );
+        headers.append(
+            SET_COOKIE,
+            HeaderValue::from_static("TOKEN=abc123; Path=/; HttpOnly"),
+        );
+        headers.insert("x-csrf-token", HeaderValue::from_static("csrf-val"));
+
+        assert_eq!(
+            extract_cookie_header(&headers).as_deref(),
+            Some("TOKEN=abc123")
+        );
+        assert_eq!(extract_csrf_token(&headers).as_deref(), Some("csrf-val"));
     }
 }
