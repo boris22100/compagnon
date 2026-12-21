@@ -5,6 +5,13 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le ve
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-21
+
+### Added
+- **Page d'authentification dédiée (`LoginView.svelte`) :** écran de connexion avec identité **Compagnon UniFi**, sessions par cookie `HttpOnly` / `SameSite=Strict` (jeton 256 bits `/dev/urandom`) et bouton de déconnexion (`GET /api/auth/status`, `POST /api/auth/login`, `POST /api/auth/logout`).
+- **Protection anti brute-force & anti-injection :** verrouillage par IP après 5 échecs sur 15 minutes (`HTTP 429` + `Retry-After`), délai anti-timing (300 ms) et rejet des caractères de contrôle / entrées trop longues (`> 128` octets).
+- **Thème sombre / clair :** bascule instantanée disponible sur l'écran de connexion et dans la barre d'outils, persistée dans `localStorage`.
+
 ## [0.6.1] - 2026-12-21
 
 ### Added
@@ -78,7 +85,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le ve
 ### Added
 - Socle backend Rust (`axum`, `tokio`, `reqwest`/`rustls`, `rusqlite` WAL), entonnoir v0.1 et workflows CI/sécurité.
 
-[Unreleased]: https://github.com/boris22100/compagnon/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/boris22100/compagnon/compare/v0.6.2...HEAD
+[0.6.2]: https://github.com/boris22100/compagnon/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/boris22100/compagnon/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/boris22100/compagnon/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/boris22100/compagnon/compare/v0.5.0...v0.5.1

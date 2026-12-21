@@ -1,6 +1,7 @@
 import type {
   AnalyticsReport,
   AuditEnvelope,
+  AuthStatusResponse,
   BlueprintInput,
   BlueprintPlan,
   EventsResponse,
@@ -108,4 +109,28 @@ export async function unmuteFinding(findingId: string, siteName?: string): Promi
 export async function testNotify(): Promise<NotifyTestResponse> {
   const res = await fetch('/api/notify/test', { method: 'POST' });
   return (await res.json()) as NotifyTestResponse;
+}
+
+export function fetchAuthStatus(): Promise<AuthStatusResponse> {
+  return getJson<AuthStatusResponse>('/api/auth/status');
+}
+
+export async function loginUser(
+  username: string,
+  password: string,
+): Promise<{ ok: boolean; username?: string }> {
+  const res = await fetch('/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data?.error || `Erreur HTTP ${res.status}`);
+  }
+  return data as { ok: boolean; username?: string };
+}
+
+export async function logoutUser(): Promise<void> {
+  await fetch('/api/auth/logout', { method: 'POST' });
 }

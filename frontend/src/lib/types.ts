@@ -389,3 +389,9 @@ export interface NotifyTestResponse {
   delivered?: string[];
   errors?: string[];
 }
+
+export interface AuthStatusResponse {
+  auth_enabled: boolean;
+  authenticated: boolean;
+  username: string | null;
+}

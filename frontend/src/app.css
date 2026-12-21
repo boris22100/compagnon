@@ -1,17 +1,48 @@
 :root {
   color-scheme: dark;
   --bg: #070d19;
+  --bg-grad: radial-gradient(circle at top right, #0f203d 0%, var(--bg) 52%);
   --surface: #0f172a;
   --surface-2: #162033;
+  --input-bg: #081020;
+  --code-bg: #030712;
   --border: #23314d;
   --text: #e2e8f0;
   --muted: #94a3b8;
   --accent: #38bdf8;
   --accent-hover: #7dd3fc;
+  --accent-ink: #082f49;
+  --btn-sec-hover: #1e2d47;
   --good: #22c55e;
   --warn: #f59e0b;
   --bad: #ef4444;
+  --toast-bg: #0c4a6e;
+  --toast-border: #0284c7;
+  --toast-text: #e0f2fe;
   --radius: 12px;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+  --bg: #f1f5f9;
+  --bg-grad: radial-gradient(circle at top right, #e0f2fe 0%, var(--bg) 55%);
+  --surface: #ffffff;
+  --surface-2: #f8fafc;
+  --input-bg: #ffffff;
+  --code-bg: #0f172a;
+  --border: #cbd5e1;
+  --text: #0f172a;
+  --muted: #475569;
+  --accent: #0284c7;
+  --accent-hover: #0369a1;
+  --accent-ink: #ffffff;
+  --btn-sec-hover: #e2e8f0;
+  --good: #16a34a;
+  --warn: #d97706;
+  --bad: #dc2626;
+  --toast-bg: #e0f2fe;
+  --toast-border: #0284c7;
+  --toast-text: #0c4a6e;
 }
 
 * {
@@ -21,7 +52,8 @@
 body {
   margin: 0;
   font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  background: radial-gradient(circle at top right, #0f203d 0%, var(--bg) 52%);
+  background: var(--bg-grad);
+  background-attachment: fixed;
   color: var(--text);
   min-height: 100vh;
 }
@@ -64,12 +96,13 @@ main {
 .btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 0.4rem;
   padding: 0.5rem 0.85rem;
   border-radius: 8px;
   border: 1px solid transparent;
   background: var(--accent);
-  color: #082f49;
+  color: var(--accent-ink);
   font-weight: 600;
   font-size: 0.83rem;
   cursor: pointer;
@@ -93,7 +126,7 @@ main {
 }
 
 .btn-secondary:hover {
-  background: #1e2d47;
+  background: var(--btn-sec-hover);
 }
 
 .btn-pill {
@@ -104,7 +137,7 @@ main {
 
 .btn-pill.active {
   background: var(--accent);
-  color: #082f49;
+  color: var(--accent-ink);
   border-color: var(--accent);
 }
 
@@ -117,8 +150,9 @@ main {
   letter-spacing: 0.03em;
   padding: 0.16rem 0.5rem;
   border-radius: 999px;
-  background: #1e293b;
-  color: #cbd5e1;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
   white-space: nowrap;
 }
 
@@ -127,12 +161,14 @@ main {
 .badge.improved,
 .badge.online {
   background: #14532d;
+  border-color: #166534;
   color: #86efac;
 }
 
 .badge.warning,
 .badge.warn {
   background: #713f12;
+  border-color: #854d0e;
   color: #fde047;
 }
 
@@ -142,6 +178,7 @@ main {
 .badge.anomaly,
 .badge.offline {
   background: #7f1d1d;
+  border-color: #991b1b;
   color: #fca5a5;
 }
 
@@ -150,7 +187,8 @@ main {
 .badge.collecting,
 .badge.mock {
   background: #0c4a6e;
-  color: #7dd3fc;
+  border-color: #075985;
+  color: #e0f2fe;
 }
 
 .kpis {
@@ -182,15 +220,15 @@ main {
 }
 
 .good {
-  color: #4ade80;
+  color: var(--good);
 }
 
 .warn {
-  color: #fbbf24;
+  color: var(--warn);
 }
 
 .bad {
-  color: #f87171;
+  color: var(--bad);
 }
 
 .grid-2 {
@@ -248,7 +286,7 @@ main {
 .unifi-path {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.75rem;
-  color: var(--accent-hover);
+  color: var(--accent);
   margin-top: 0.35rem;
 }
 
@@ -279,20 +317,21 @@ th {
 }
 
 tbody tr:hover {
-  background: rgba(56, 189, 248, 0.05);
+  background: rgba(56, 189, 248, 0.07);
 }
 
 input[type='text'],
+input[type='password'],
 input[type='search'],
 input[type='number'],
 select {
   width: 100%;
-  padding: 0.48rem 0.65rem;
+  padding: 0.5rem 0.68rem;
   border-radius: 8px;
   border: 1px solid var(--border);
-  background: #081020;
+  background: var(--input-bg);
   color: var(--text);
-  font-size: 0.85rem;
+  font-size: 0.86rem;
 }
 
 input:focus,
@@ -304,7 +343,7 @@ select:focus {
 .bar-track {
   height: 7px;
   border-radius: 999px;
-  background: #1e293b;
+  background: var(--border);
   overflow: hidden;
   width: 100%;
 }
@@ -337,7 +376,8 @@ select:focus {
 }
 
 pre.json-box {
-  background: #030712;
+  background: var(--code-bg);
+  color: #e2e8f0;
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 0.9rem;

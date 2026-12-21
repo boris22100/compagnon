@@ -232,6 +232,12 @@ async fn main() {
     }
 
     let is_mock = state.unifi.is_mock();
+    let auth_routes = Router::new()
+        .route("/api/auth/status", get(http_security::auth_status_handler))
+        .route("/api/auth/login", post(http_security::login_handler))
+        .route("/api/auth/logout", post(http_security::logout_handler))
+        .with_state(http_security.clone());
+
     let app = Router::new()
         .route("/", get(assets::serve_index))
         .route("/metrics", get(prometheus_metrics))
@@ -251,6 +257,7 @@ async fn main() {
         .route("/api/blueprint/latest", get(latest_blueprint))
         .fallback(assets::serve_spa)
         .with_state(state)
+        .merge(auth_routes)
         .layer(middleware::from_fn_with_state(
             http_security.clone(),
             http_security::security_middleware,
@@ -274,9 +281,12 @@ async fn main() {
     let listener = tokio::net::TcpListener::bind(addr)
         .await
         .expect("Impossible d'écouter sur le port configuré");
-    axum::serve(listener, app)
-        .await
-        .expect("Erreur serveur HTTP");
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await
+    .expect("Erreur serveur HTTP");
 }
 
 async fn prometheus_metrics(State(state): State<AppState>) -> impl IntoResponse {

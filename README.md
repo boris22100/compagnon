@@ -19,7 +19,7 @@ Service web auto-hébergé en **Rust** et **Docker** conçu comme compagnon **le
 - **Apprentissage continu & Avant / Après :** historique SQLite WAL (30 jours), *baselines* **EWMA / Z-score** sur 7 jours, profil horaire, courbes SVG embarquées et détection automatique des changements de configuration avec calcul d'impact Avant / Après.
 - **Sécurité réseau, lissage & règles ignorables (*snooze*) :** détecte UPnP actif, les redirections de ports sensibles et les objets IoT sur le VLAN principal ; lisse les pics ponctuels de *TX retries* sur 3 relevés et permet d'ignorer un constat assumé (temporairement ou définitivement).
 - **Alerting proactif :** notifications **Discord**, **ntfy**, **Gotify** et **Webhook JSON** avec filtre de sévérité et *cooldown* anti-spam.
-- **Durcissement HTTP & authentification :** en-têtes de sécurité (`CSP`, `X-Frame-Options`, `nosniff`, `Referrer-Policy`, `Permissions-Policy`) et protection optionnelle Basic Auth (UI/API) + Bearer token (`/metrics`).
+- **Durcissement HTTP & authentification :** en-têtes de sécurité (`CSP`, `X-Frame-Options`, `nosniff`, `Referrer-Policy`, `Permissions-Policy`) écran de connexion dédié (cookie `HttpOnly` / `SameSite=Strict`, anti brute-force 5 échecs / 15 min, anti-injection), rétrocompatibilité Basic Auth + Bearer token (`/metrics`) et sélecteur thème sombre / clair.
 - **Observabilité & Exports :** métriques **Prometheus** (`/metrics`, sans requête supplémentaire vers UniFi) et export complet de l'audit en **Markdown** ou **JSON**.
 
 ## Essayer en 10 secondes (Mode Démo sans routeur)
@@ -91,6 +91,9 @@ docker compose pull && docker compose up -d
 |---|---|
 | `GET /` | Interface web Svelte 5 + TypeScript embarquée dans le binaire (`rust-embed`) |
 | `GET /metrics` | Métriques Prometheus / OpenMetrics (lecture depuis SQLite + WS) |
+| `GET /api/auth/status` | État de l'authentification et de la session courante |
+| `POST /api/auth/login` | Ouverture de session (cookie `HttpOnly`, anti brute-force) |
+| `POST /api/auth/logout` | Révocation de la session courante |
 | `GET /api/health` | État du service, WebSocket, alertes et compteurs (toujours libre pour le `HEALTHCHECK`) |
 | `GET /api/sites` | Liste des sites UniFi disponibles |
 | `GET /api/unifi/test` | Test de connectivité lecture seule sur `/v1/sites` |

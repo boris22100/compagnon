@@ -3,11 +3,14 @@
   import {
     fetchAnalytics,
     fetchAudit,
+    fetchAuthStatus,
     fetchEvents,
     fetchHealth,
     fetchHistory,
     fetchLatestBlueprint,
     fetchSites,
+    loginUser,
+    logoutUser,
     muteFinding,
     saveBlueprint,
     testNotify,
@@ -27,6 +30,7 @@
   import AuditTab from './lib/components/AuditTab.svelte';
   import BlueprintTab from './lib/components/BlueprintTab.svelte';
   import ChecklistTab from './lib/components/ChecklistTab.svelte';
+  import LoginView from './lib/components/LoginView.svelte';
   import RadioTab from './lib/components/RadioTab.svelte';
 
   type TabId = 'audit' | 'checklist' | 'radio' | 'analytics' | 'blueprint';
@@ -52,6 +56,12 @@
     isp_bridge_mode: true,
   };
 
+  let theme = $state<'dark' | 'light'>('dark');
+  let authChecked = $state(false);
+  let authEnabled = $state(false);
+  let authenticated = $state(false);
+  let currentUser = $state<string | null>(null);
+
   let activeTab = $state<TabId>('audit');
   let loading = $state(false);
   let savingBlueprint = $state(false);
@@ -76,11 +86,60 @@
     selectedSiteId ? `&site=${encodeURIComponent(selectedSiteId)}` : '',
   );
 
+  function applyTheme(next: 'dark' | 'light') {
+    theme = next;
+    document.documentElement.setAttribute('data-theme', next);
+    try {
+      localStorage.setItem('compagnon-theme', next);
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  function toggleTheme() {
+    applyTheme(theme === 'dark' ? 'light' : 'dark');
+  }
+
   function notifyToast(msg: string) {
     toastMsg = msg;
     setTimeout(() => {
       if (toastMsg === msg) toastMsg = null;
     }, 5000);
+  }
+
+  async function bootstrapApp() {
+    try {
+      const [siteRes, bpRes] = await Promise.all([fetchSites(), fetchLatestBlueprint()]);
+      sites = siteRes.sites ?? [];
+      if (sites.length > 0) {
+        selectedSiteId = sites[0].id;
+        selectedSiteName = sites[0].name;
+      }
+      if (bpRes.found && bpRes.input && bpRes.plan) {
+        bpInput = bpRes.input;
+        bpPlan = bpRes.plan;
+      }
+    } catch (err) {
+      errorMsg = err instanceof Error ? err.message : String(err);
+    }
+    await refreshAll();
+  }
+
+  async function handleLogin(username: string, password: string) {
+    const res = await loginUser(username, password);
+    authenticated = true;
+    currentUser = res.username ?? username;
+    await bootstrapApp();
+  }
+
+  async function handleLogout() {
+    await logoutUser();
+    authenticated = false;
+    currentUser = null;
+    auditData = null;
+    analyticsData = null;
+    historyData = [];
+    eventsData = null;
   }
 
   async function refreshAll() {
@@ -104,7 +163,12 @@
       historyData = hist;
       eventsData = evs;
     } catch (err) {
-      errorMsg = err instanceof Error ? err.message : String(err);
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('401') && authEnabled) {
+        authenticated = false;
+        return;
+      }
+      errorMsg = msg;
     } finally {
       loading = false;
     }
@@ -174,7 +238,7 @@
   }
 
   $effect(() => {
-    if (!autoRefresh) return;
+    if (!autoRefresh || !authenticated) return;
     const id = setInterval(() => {
       if (!loading) void refreshAll();
     }, 60_000);
@@ -183,146 +247,180 @@
 
   onMount(async () => {
     try {
-      const [siteRes, bpRes] = await Promise.all([fetchSites(), fetchLatestBlueprint()]);
-      sites = siteRes.sites ?? [];
-      if (sites.length > 0) {
-        selectedSiteId = sites[0].id;
-        selectedSiteName = sites[0].name;
+      const saved = localStorage.getItem('compagnon-theme');
+      if (saved === 'light' || saved === 'dark') {
+        applyTheme(saved);
+      } else if (window.matchMedia?.('(prefers-color-scheme: light)').matches) {
+        applyTheme('light');
+      } else {
+        applyTheme('dark');
       }
-      if (bpRes.found && bpRes.input && bpRes.plan) {
-        bpInput = bpRes.input;
-        bpPlan = bpRes.plan;
-      }
-    } catch (err) {
-      errorMsg = err instanceof Error ? err.message : String(err);
+    } catch {
+      applyTheme('dark');
     }
-    await refreshAll();
+
+    try {
+      const status = await fetchAuthStatus();
+      authEnabled = status.auth_enabled;
+      authenticated = status.authenticated;
+      currentUser = status.username;
+    } catch {
+      authenticated = true;
+    } finally {
+      authChecked = true;
+    }
+
+    if (authenticated) {
+      await bootstrapApp();
+    }
   });
 </script>
 
-<main>
-  <header class="topbar">
-    <div class="brand">
-      <img src="/favicon.svg" alt="Logo Compagnon UniFi" class="brand-icon" width="46" height="46" />
-      <div>
-        <h1>
-          Compagnon <span class="brand-accent">UniFi</span>
-          {#if health?.mock_mode}<span class="badge mock">Mode Démo</span>{/if}
-        </h1>
-        <div class="sub status-line">
-          {#if health}
-            <span>v{health.version}</span>
-            <span>•</span>
-            <span>Lecture seule</span>
-            <span>•</span>
-            <span class:good={health.websocket.connected}>WS {health.websocket.connected ? 'ON' : 'OFF'}</span>
-            <span>•</span>
-            <span class:good={health.notifications.any_enabled}>Alertes {health.notifications.any_enabled ? 'ON' : 'OFF'}</span>
-            <span>•</span>
-            <span>{health.saved_snapshots} snapshots</span>
-            {#if health.active_mutes > 0}
+{#if !authChecked}
+  <main>
+    <div class="sub" style="text-align:center; padding: 3rem 0;">Chargement de Compagnon UniFi...</div>
+  </main>
+{:else if authEnabled && !authenticated}
+  <LoginView {theme} onToggleTheme={toggleTheme} onLogin={handleLogin} />
+{:else}
+  <main>
+    <header class="topbar">
+      <div class="brand">
+        <img src="/favicon.svg" alt="Logo Compagnon UniFi" class="brand-icon" width="46" height="46" />
+        <div>
+          <h1>
+            Compagnon <span class="brand-accent">UniFi</span>
+            {#if health?.mock_mode}<span class="badge mock">Mode Démo</span>{/if}
+          </h1>
+          <div class="sub status-line">
+            {#if health}
+              <span>v{health.version}</span>
               <span>•</span>
-              <span>{health.active_mutes} ignoré(s)</span>
+              <span>Lecture seule</span>
+              <span>•</span>
+              <span class:good={health.websocket.connected}>WS {health.websocket.connected ? 'ON' : 'OFF'}</span>
+              <span>•</span>
+              <span class:good={health.notifications.any_enabled}>Alertes {health.notifications.any_enabled ? 'ON' : 'OFF'}</span>
+              <span>•</span>
+              <span>{health.saved_snapshots} snapshots</span>
+              {#if health.active_mutes > 0}
+                <span>•</span>
+                <span>{health.active_mutes} ignoré(s)</span>
+              {/if}
+              {#if authEnabled && currentUser}
+                <span>•</span>
+                <span>{currentUser}</span>
+              {/if}
+            {:else}
+              Initialisation...
             {/if}
-          {:else}
-            Initialisation...
-          {/if}
+          </div>
         </div>
       </div>
-    </div>
 
-    <div class="toolbar">
-      {#if sites.length > 0}
-        <select
-          aria-label="Site UniFi"
-          style="width: auto;"
-          bind:value={selectedSiteId}
-          onchange={handleSiteChange}
+      <div class="toolbar">
+        {#if sites.length > 0}
+          <select
+            aria-label="Site UniFi"
+            style="width: auto;"
+            bind:value={selectedSiteId}
+            onchange={handleSiteChange}
+          >
+            {#each sites as s (s.id)}
+              <option value={s.id}>{s.name}</option>
+            {/each}
+          </select>
+        {/if}
+
+        <button type="button" class="btn" disabled={loading} onclick={refreshAll}>
+          {loading ? 'Audit...' : 'Ré-auditer'}
+        </button>
+
+        <button
+          type="button"
+          class="btn btn-secondary"
+          class:active-toggle={autoRefresh}
+          onclick={() => (autoRefresh = !autoRefresh)}
+          title="Actualisation automatique toutes les 60 secondes"
         >
-          {#each sites as s (s.id)}
-            <option value={s.id}>{s.name}</option>
-          {/each}
-        </select>
-      {/if}
+          Auto 60s : {autoRefresh ? 'ON' : 'OFF'}
+        </button>
 
-      <button type="button" class="btn" disabled={loading} onclick={refreshAll}>
-        {loading ? 'Audit...' : 'Ré-auditer'}
-      </button>
+        <button type="button" class="btn btn-secondary" onclick={toggleTheme}>
+          {theme === 'dark' ? 'Clair' : 'Sombre'}
+        </button>
 
-      <button
-        type="button"
-        class="btn btn-secondary"
-        class:active-toggle={autoRefresh}
-        onclick={() => (autoRefresh = !autoRefresh)}
-        title="Actualisation automatique toutes les 60 secondes"
-      >
-        Auto 60s : {autoRefresh ? 'ON' : 'OFF'}
-      </button>
+        <a class="btn btn-secondary" href={`/api/export?format=md${exportQuery}`}>Export MD</a>
+        <a class="btn btn-secondary" href={`/api/export?format=json${exportQuery}`}>Export JSON</a>
+        <button type="button" class="btn btn-secondary" onclick={handleTestNotify}>Tester alertes</button>
+        <a class="btn btn-secondary" href="/metrics" target="_blank" rel="noreferrer">/metrics</a>
+        <button type="button" class="btn btn-secondary" onclick={() => (showRaw = !showRaw)}>
+          {showRaw ? 'Masquer JSON' : 'JSON'}
+        </button>
 
-      <a class="btn btn-secondary" href={`/api/export?format=md${exportQuery}`}>Export MD</a>
-      <a class="btn btn-secondary" href={`/api/export?format=json${exportQuery}`}>Export JSON</a>
-      <button type="button" class="btn btn-secondary" onclick={handleTestNotify}>Tester alertes</button>
-      <a class="btn btn-secondary" href="/metrics" target="_blank" rel="noreferrer">/metrics</a>
-      <button type="button" class="btn btn-secondary" onclick={() => (showRaw = !showRaw)}>
-        {showRaw ? 'Masquer JSON' : 'JSON'}
-      </button>
-    </div>
-  </header>
+        {#if authEnabled}
+          <button type="button" class="btn btn-secondary" onclick={handleLogout}>
+            Déconnexion
+          </button>
+        {/if}
+      </div>
+    </header>
 
-  {#if toastMsg}
-    <div class="toast">{toastMsg}</div>
-  {/if}
+    {#if toastMsg}
+      <div class="toast">{toastMsg}</div>
+    {/if}
 
-  {#if errorMsg}
-    <div class="item-card critical">{errorMsg}</div>
-  {/if}
+    {#if errorMsg}
+      <div class="item-card critical">{errorMsg}</div>
+    {/if}
 
-  {#if showRaw && auditData}
-    <section class="card">
-      <h2 class="card-title">
-        <span>Réponse JSON brute (/api/audit)</span>
-        <button type="button" class="btn btn-secondary btn-pill" onclick={() => (showRaw = false)}>Fermer</button>
-      </h2>
-      <pre class="json-box">{JSON.stringify(auditData, null, 2)}</pre>
-    </section>
-  {/if}
+    {#if showRaw && auditData}
+      <section class="card">
+        <h2 class="card-title">
+          <span>Réponse JSON brute (/api/audit)</span>
+          <button type="button" class="btn btn-secondary btn-pill" onclick={() => (showRaw = false)}>Fermer</button>
+        </h2>
+        <pre class="json-box">{JSON.stringify(auditData, null, 2)}</pre>
+      </section>
+    {/if}
 
-  <nav class="tabs" aria-label="Navigation principale">
-    {#each tabs as tab (tab.id)}
-      <button
-        type="button"
-        class="tab-btn"
-        class:active={activeTab === tab.id}
-        onclick={() => (activeTab = tab.id)}
-      >
-        {tab.label}
-      </button>
-    {/each}
-  </nav>
+    <nav class="tabs" aria-label="Navigation principale">
+      {#each tabs as tab (tab.id)}
+        <button
+          type="button"
+          class="tab-btn"
+          class:active={activeTab === tab.id}
+          onclick={() => (activeTab = tab.id)}
+        >
+          {tab.label}
+        </button>
+      {/each}
+    </nav>
 
-  {#if activeTab === 'audit'}
-    <AuditTab
-      audit={auditData?.audit ?? null}
-      snapshot={auditData?.snapshot ?? null}
-      {loading}
-      onMute={handleMute}
-      onUnmute={handleUnmute}
-    />
-  {:else if activeTab === 'checklist'}
-    <ChecklistTab items={auditData?.audit?.checklist ?? []} />
-  {:else if activeTab === 'radio'}
-    <RadioTab snapshot={auditData?.snapshot ?? null} {eventsData} />
-  {:else if activeTab === 'analytics'}
-    <AnalyticsTab analytics={analyticsData} history={historyData} />
-  {:else}
-    <BlueprintTab
-      initialInput={bpInput}
-      plan={bpPlan}
-      saving={savingBlueprint}
-      onSave={handleSaveBlueprint}
-    />
-  {/if}
-</main>
+    {#if activeTab === 'audit'}
+      <AuditTab
+        audit={auditData?.audit ?? null}
+        snapshot={auditData?.snapshot ?? null}
+        {loading}
+        onMute={handleMute}
+        onUnmute={handleUnmute}
+      />
+    {:else if activeTab === 'checklist'}
+      <ChecklistTab items={auditData?.audit?.checklist ?? []} />
+    {:else if activeTab === 'radio'}
+      <RadioTab snapshot={auditData?.snapshot ?? null} {eventsData} />
+    {:else if activeTab === 'analytics'}
+      <AnalyticsTab analytics={analyticsData} history={historyData} />
+    {:else}
+      <BlueprintTab
+        initialInput={bpInput}
+        plan={bpPlan}
+        saving={savingBlueprint}
+        onSave={handleSaveBlueprint}
+      />
+    {/if}
+  </main>
+{/if}
 
 <style>
   .topbar {
@@ -369,7 +467,7 @@
   }
   .active-toggle {
     border-color: var(--accent);
-    color: var(--accent-hover);
+    color: var(--accent);
   }
   .tabs {
     display: flex;
@@ -383,22 +481,22 @@
     border-radius: 9px;
     border: 1px solid var(--border);
     background: var(--surface);
-    color: #cbd5e1;
+    color: var(--text);
     font-weight: 600;
     font-size: 0.85rem;
     cursor: pointer;
   }
   .tab-btn.active {
     background: var(--accent);
-    color: #082f49;
+    color: var(--accent-ink);
     border-color: var(--accent);
   }
   .toast {
     padding: 0.65rem 0.95rem;
     border-radius: 9px;
-    background: #0c4a6e;
-    border: 1px solid #0284c7;
-    color: #e0f2fe;
+    background: var(--toast-bg);
+    border: 1px solid var(--toast-border);
+    color: var(--toast-text);
     font-size: 0.85rem;
   }
 </style>
