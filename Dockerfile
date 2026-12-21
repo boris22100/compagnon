@@ -1,5 +1,5 @@
 # Étape 1 : build du frontend Svelte 5 + TypeScript
-FROM node:24-bookworm-slim AS frontend-builder
+FROM node:25-bookworm-slim AS frontend-builder
 WORKDIR /frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
