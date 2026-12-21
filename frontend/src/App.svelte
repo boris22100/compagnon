@@ -174,11 +174,13 @@
 
 <main>
   <header class="topbar">
-    <div>
-      <h1>
-        Compagnon UniFi
-        {#if health?.mock_mode}<span class="badge mock">Mode Démo</span>{/if}
-      </h1>
+    <div class="brand">
+      <img src="/favicon.svg" alt="Logo Compagnon UniFi" class="brand-icon" width="46" height="46" />
+      <div>
+        <h1>
+          Compagnon <span class="brand-accent">UniFi</span>
+          {#if health?.mock_mode}<span class="badge mock">Mode Démo</span>{/if}
+        </h1>
       <div class="sub status-line">
         {#if health}
           <span>v{health.version}</span>
@@ -193,6 +195,7 @@
         {:else}
           Initialisation...
         {/if}
+        </div>
       </div>
     </div>
 
@@ -290,6 +293,21 @@
     justify-content: space-between;
     align-items: center;
     gap: 0.8rem;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+  }
+  .brand-icon {
+    width: 46px;
+    height: 46px;
+    flex-shrink: 0;
+    border-radius: 12px;
+    filter: drop-shadow(0 4px 12px rgba(56, 189, 248, 0.18));
+  }
+  .brand-accent {
+    color: var(--accent);
   }
   h1 {
     margin: 0;

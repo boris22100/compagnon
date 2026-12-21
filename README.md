@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="frontend/public/logo.svg" alt="Compagnon UniFi" width="440" />
+</p>
+
 # Compagnon UniFi
 
 [![CI](https://github.com/boris22100/compagnon/actions/workflows/ci.yml/badge.svg)](https://github.com/boris22100/compagnon/actions/workflows/ci.yml)

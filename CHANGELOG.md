@@ -5,6 +5,12 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le ve
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-21
+
+### Added
+- Identité visuelle complète : icône applicative vectorielle (`favicon.svg`), icône mobile/tablette (`apple-touch-icon.png` 180×180), manifeste web (`manifest.json`) et logo produit (`logo.svg`).
+- Intégration du logo dans l'en-tête de l'interface Svelte et en bannière du `README.md`.
+
 ## [0.5.0] - 2026-12-21
 
 ### Added
@@ -53,7 +59,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le ve
 ### Added
 - Socle backend Rust (`axum`, `tokio`, `reqwest`/`rustls`, `rusqlite` WAL), entonnoir v0.1 et workflows CI/sécurité.
 
-[Unreleased]: https://github.com/boris22100/compagnon/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/boris22100/compagnon/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/boris22100/compagnon/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/boris22100/compagnon/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/boris22100/compagnon/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/boris22100/compagnon/compare/v0.3.0...v0.4.0
