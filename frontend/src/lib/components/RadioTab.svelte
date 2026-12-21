@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../i18n.svelte';
   import type { EventsResponse, SiteSnapshot } from '../types';
 
   interface Props {
@@ -9,13 +10,13 @@
   let { snapshot, eventsData }: Props = $props();
   let kindFilter = $state<string>('all');
 
-  const kindOptions = [
-    { key: 'all', label: 'Tous' },
-    { key: 'dfs_radar', label: 'Radar DFS' },
-    { key: 'roaming_pingpong', label: 'Roaming Ping-Pong' },
-    { key: 'disconnect_loop', label: 'Boucles IoT' },
-    { key: 'device_event', label: 'Équipements' },
-  ];
+  let kindOptions = $derived([
+    { key: 'all', label: t('common.all') },
+    { key: 'dfs_radar', label: t('radio.evDfs') },
+    { key: 'roaming_pingpong', label: t('radio.evRoaming') },
+    { key: 'disconnect_loop', label: t('radio.evIot') },
+    { key: 'device_event', label: t('radio.evDevice') },
+  ]);
 
   let classic = $derived(snapshot?.classic ?? null);
 
@@ -36,38 +37,37 @@
 
 <section class="card">
   <h2 class="card-title">
-    <span>Télémétrie Radio profonde (Classic API lecture seule)</span>
+    <span>{t('radio.title')}</span>
     <span class="sub">
       {#if !classic?.enabled}
-        Non configurée
+        {t('radio.notConfigured')}
       {:else if !classic.connected}
-        Erreur de connexion
+        {t('radio.connError')}
       {:else}
-        Connectée • {classic.radios.length} radio(s) • {classic.neighbor_aps.length} AP voisin(s)
+        {t('radio.connectedMeta', {
+          radios: classic.radios.length,
+          neighbors: classic.neighbor_aps.length,
+        })}
       {/if}
     </span>
   </h2>
 
   {#if !classic?.enabled}
-    <div class="sub">
-      Ajoute un compte local UniFi <strong>View Only</strong> via <code>UNIFI_CLASSIC_USER</code> et
-      <code>UNIFI_CLASSIC_PASSWORD</code> dans <code>.env</code> pour débloquer l'analyse des canaux,
-      largeurs de bande, puissances TX, clients faibles et le flux WebSocket temps réel.
-    </div>
+    <div class="sub">{t('radio.setupHint')}</div>
   {:else if !classic.connected}
-    <div class="item-card warning">{classic.error || 'Connexion Classic API impossible'}</div>
+    <div class="item-card warning">{classic.error || t('radio.connFailed')}</div>
   {:else}
     <div class="table-wrap">
       <table>
         <thead>
           <tr>
-            <th>AP</th>
-            <th>Bande</th>
-            <th>Canal</th>
-            <th>Largeur</th>
-            <th>Puissance TX</th>
-            <th>Occupation canal</th>
-            <th>Clients</th>
+            <th>{t('radio.colAp')}</th>
+            <th>{t('radio.colBand')}</th>
+            <th>{t('radio.colChannel')}</th>
+            <th>{t('radio.colWidth')}</th>
+            <th>{t('radio.colTxPower')}</th>
+            <th>{t('radio.colUtil')}</th>
+            <th>{t('radio.colClients')}</th>
           </tr>
         </thead>
         <tbody>
@@ -77,12 +77,12 @@
               <td>{rad.band}</td>
               <td class="mono">Ch {rad.channel ?? '-'} <span class="sub">({rad.channel_config})</span></td>
               <td>
-                <span class:warn={rad.band === '2.4 GHz' && (rad.width_mhz ?? 20) > 20}>
+                <span class={{ warn: rad.band === '2.4 GHz' && (rad.width_mhz ?? 20) > 20 }}>
                   {rad.width_mhz ? `${rad.width_mhz} MHz` : '-'}
                 </span>
               </td>
               <td>
-                <span class:warn={rad.tx_power_mode.toLowerCase() === 'auto'}>
+                <span class={{ warn: rad.tx_power_mode.toLowerCase() === 'auto' }}>
                   {rad.tx_power_mode}
                 </span>
                 {#if rad.tx_power_dbm !== null}<span class="sub"> ({rad.tx_power_dbm} dBm)</span>{/if}
@@ -92,9 +92,13 @@
                   <div style="display:flex; align-items:center; gap:0.5rem;">
                     <div class="bar-track" style="max-width: 80px;">
                       <div
-                        class="bar-fill"
-                        class:warn={rad.channel_util_pct >= 50 && rad.channel_util_pct < 70}
-                        class:bad={rad.channel_util_pct >= 70}
+                        class={[
+                          'bar-fill',
+                          {
+                            warn: rad.channel_util_pct >= 50 && rad.channel_util_pct < 70,
+                            bad: rad.channel_util_pct >= 70,
+                          },
+                        ]}
                         style="width: {Math.min(100, rad.channel_util_pct)}%"
                       ></div>
                     </div>
@@ -113,13 +117,22 @@
 
     <div class="grid-2" style="margin-top: 1rem;">
       <div>
-        <div class="sub" style="margin-bottom: 0.45rem;">Encombrement voisinage 2.4 GHz (canaux orthogonaux 1 / 6 / 11)</div>
+        <div class="sub" style="margin-bottom: 0.45rem;">{t('radio.neighborsTitle')}</div>
         <div class="kpis">
           {#each channel24Load as item}
             <div class="kpi">
-              <div class="kpi-label">Canal {item.channel}</div>
-              <div class="kpi-val" class:good={item.count === 0} class:warn={item.count >= 2 && item.count < 4} class:bad={item.count >= 4}>
-                {item.count} <span class="sub">AP voisin(s)</span>
+              <div class="kpi-label">{t('radio.channelN', { ch: item.channel })}</div>
+              <div
+                class={[
+                  'kpi-val',
+                  {
+                    good: item.count === 0,
+                    warn: item.count >= 2 && item.count < 4,
+                    bad: item.count >= 4,
+                  },
+                ]}
+              >
+                {item.count} <span class="sub">{t('radio.neighborsUnit')}</span>
               </div>
             </div>
           {/each}
@@ -127,13 +140,20 @@
       </div>
 
       <div>
-        <div class="sub" style="margin-bottom: 0.45rem;">Clients avec signal faible (&lt; -75 dBm)</div>
+        <div class="sub" style="margin-bottom: 0.45rem;">{t('radio.weakTitle')}</div>
         {#if classic.sticky_clients.length === 0}
-          <div class="item-card ok">Aucun client faible détecté.</div>
+          <div class="item-card ok">{t('radio.noWeak')}</div>
         {:else}
           <div class="table-wrap">
             <table>
-              <thead><tr><th>Client</th><th>SSID</th><th>Bande</th><th>Signal</th></tr></thead>
+              <thead>
+                <tr>
+                  <th>{t('clients.colClient')}</th>
+                  <th>{t('wifi.colSsid')}</th>
+                  <th>{t('radio.colBand')}</th>
+                  <th>{t('clients.colSignal')}</th>
+                </tr>
+              </thead>
               <tbody>
                 {#each classic.sticky_clients as sc (sc.mac)}
                   <tr>
@@ -154,14 +174,19 @@
 
 <section class="card">
   <h2 class="card-title">
-    <span>Flux temps réel WebSocket UniFi (DFS, Roaming, IoT)</span>
+    <span>{t('radio.wsTitle')}</span>
     <span class="sub">
       {#if !eventsData?.websocket?.enabled}
-        Désactivé (nécessite Classic API View Only)
+        {t('radio.wsDisabled')}
       {:else if eventsData.websocket.connected}
-        Connecté • {eventsData.websocket.messages_received} trames • {eventsData.websocket.events_detected} détection(s)
+        {t('radio.wsConnected', {
+          msgs: eventsData.websocket.messages_received,
+          events: eventsData.websocket.events_detected,
+        })}
       {:else}
-        Reconnexion ({eventsData.websocket.last_error || 'en cours'})
+        {t('radio.wsReconnecting', {
+          err: eventsData.websocket.last_error || t('radio.wsPending'),
+        })}
       {/if}
     </span>
   </h2>
@@ -170,8 +195,7 @@
     {#each kindOptions as opt (opt.key)}
       <button
         type="button"
-        class="btn btn-secondary btn-pill"
-        class:active={kindFilter === opt.key}
+        class={['btn btn-secondary btn-pill', { active: kindFilter === opt.key }]}
         onclick={() => (kindFilter = opt.key)}
       >
         {opt.label}
@@ -181,7 +205,7 @@
 
   <div class="stack">
     {#if filteredEvents.length === 0}
-      <div class="sub">Aucun événement enregistré sur les 14 derniers jours pour ce filtre.</div>
+      <div class="sub">{t('radio.noEvents')}</div>
     {:else}
       {#each filteredEvents as ev (ev.id)}
         <div class="item-card {ev.severity}">

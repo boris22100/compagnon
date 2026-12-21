@@ -33,7 +33,7 @@ use crate::analytics::compute_analytics;
 use crate::audit::run_audit;
 use crate::blueprint::{compute_blueprint, BlueprintInput, BlueprintPlan};
 use crate::db::Db;
-use crate::export::render_markdown_report;
+use crate::export::{normalize_lang, render_markdown_report};
 use crate::http_security::HttpSecurityConfig;
 use crate::metrics::render_prometheus;
 use crate::notify::Notifier;
@@ -59,6 +59,7 @@ struct SiteQuery {
 struct ExportQuery {
     format: Option<String>,
     site: Option<String>,
+    lang: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -587,7 +588,8 @@ async fn export_report(
         );
     }
 
-    let md = render_markdown_report(&audit, bp.as_ref(), &analytics, &events);
+    let lang = normalize_lang(q.lang.as_deref());
+    let md = render_markdown_report(&audit, bp.as_ref(), &analytics, &events, lang);
     (
         StatusCode::OK,
         [

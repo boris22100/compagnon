@@ -4,9 +4,9 @@
 
 | Version | Support sécurité | Note |
 |---|---|---|
-| `0.6.x` | Oui | Version courante recommandée |
-| `0.5.x` | Maintenance critique | Mettre à jour vers `0.6.x` |
-| `<= 0.4.x` | Non | Mettre à jour vers `>= 0.6.2` |
+| `0.7.x` | Oui | Version courante recommandée |
+| `0.6.x` | Maintenance critique | Mettre à jour vers `0.7.x` |
+| `<= 0.5.x` | Non | Mettre à jour vers `>= 0.7.0` |
 
 ## Posture de sécurité du projet
 

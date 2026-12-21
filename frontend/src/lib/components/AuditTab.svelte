@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../i18n.svelte';
   import type { AuditReport, DeviceInfo, RadioInfo, SiteSnapshot } from '../types';
 
   interface Props {
@@ -24,20 +25,20 @@
   let clientTypeFilter = $state<string>('all');
   let clientSort = $state<'name' | 'signal' | 'ip'>('signal');
 
-  const clientTypeOptions = [
-    { key: 'all', label: 'Tous' },
-    { key: 'WIRELESS', label: 'Wi-Fi' },
-    { key: 'WIRED', label: 'Filaire' },
-    { key: 'weak', label: 'Signal < -75 dBm' },
-  ];
+  let clientTypeOptions = $derived([
+    { key: 'all', label: t('common.all') },
+    { key: 'WIRELESS', label: t('clients.filterWifi') },
+    { key: 'WIRED', label: t('clients.filterWired') },
+    { key: 'weak', label: t('clients.filterWeak') },
+  ]);
 
   let severityOptions = $derived.by(() => [
-    { key: 'all', label: `Tous (${audit?.findings.length ?? 0})` },
-    { key: 'critical', label: `Critique (${audit?.summary.critical_count ?? 0})` },
-    { key: 'warning', label: `Warning (${audit?.summary.warning_count ?? 0})` },
-    { key: 'info', label: 'Info' },
-    { key: 'ok', label: 'OK' },
-    { key: 'muted', label: `Ignorés (${audit?.summary.muted_count ?? 0})` },
+    { key: 'all', label: t('audit.filterAll', { count: audit?.findings.length ?? 0 }) },
+    { key: 'critical', label: t('audit.filterCritical', { count: audit?.summary.critical_count ?? 0 }) },
+    { key: 'warning', label: t('audit.filterWarning', { count: audit?.summary.warning_count ?? 0 }) },
+    { key: 'info', label: t('audit.filterInfo') },
+    { key: 'ok', label: t('audit.filterOk') },
+    { key: 'muted', label: t('audit.filterMuted', { count: audit?.summary.muted_count ?? 0 }) },
   ]);
 
   let scoreColor = $derived.by(() => {
@@ -168,7 +169,7 @@
 
 <section class="card">
   <h2 class="card-title">
-    <span>Audit en direct — Plan cible vs Réalité</span>
+    <span>{t('audit.title')}</span>
     <span class="sub">
       {#if snapshot?.application_version}UniFi Network {snapshot.application_version}{/if}
       {#if audit?.config_summary} • {audit.config_summary}{/if}
@@ -176,11 +177,11 @@
   </h2>
 
   {#if loading && !audit}
-    <div class="sub">Interrogation du contrôleur UniFi en lecture seule...</div>
+    <div class="sub">{t('audit.loading')}</div>
   {:else if audit && snapshot}
     <div class="hero-row">
       <div class="score-box">
-        <svg viewBox="0 0 84 84" class="score-ring" role="img" aria-label="Score de santé">
+        <svg viewBox="0 0 84 84" class="score-ring" role="img" aria-label={t('audit.scoreAria')}>
           <circle cx="42" cy="42" r="36" fill="none" stroke="#1e293b" stroke-width="7" />
           <circle
             cx="42"
@@ -202,20 +203,20 @@
 
       <div class="kpis" style="flex: 1;">
         <div class="kpi">
-          <div class="kpi-label">Équipements (AP)</div>
+          <div class="kpi-label">{t('audit.kpiDevices')}</div>
           <div class="kpi-val">{audit.summary.devices_online}/{audit.summary.devices_total} <span class="sub">({audit.summary.aps_count} AP)</span></div>
         </div>
         <div class="kpi">
-          <div class="kpi-label">Clients actifs</div>
+          <div class="kpi-label">{t('audit.kpiClients')}</div>
           <div class="kpi-val">{audit.summary.clients_count}</div>
         </div>
         <div class="kpi">
-          <div class="kpi-label">Réseaux / SSID</div>
+          <div class="kpi-label">{t('audit.kpiNetSsid')}</div>
           <div class="kpi-val">{audit.summary.networks_count} / {audit.summary.wifi_enabled_count}</div>
         </div>
         <div class="kpi">
-          <div class="kpi-label">TX Retries (lissé 3x)</div>
-          <div class="kpi-val" class:bad={(audit.summary.smoothed_tx_retries_pct ?? 0) >= 15}>
+          <div class="kpi-label">{t('audit.kpiRetries')}</div>
+          <div class={['kpi-val', { bad: (audit.summary.smoothed_tx_retries_pct ?? 0) >= 15 }]}>
             {audit.summary.smoothed_tx_retries_pct !== null
               ? `${audit.summary.smoothed_tx_retries_pct.toFixed(1)}%`
               : audit.summary.max_tx_retries_pct !== null
@@ -223,11 +224,11 @@
                 : '--'}
           </div>
           {#if audit.summary.max_tx_retries_pct !== null}
-            <div class="sub">inst. {audit.summary.max_tx_retries_pct.toFixed(1)}%</div>
+            <div class="sub">{t('audit.instShort', { val: audit.summary.max_tx_retries_pct.toFixed(1) })}</div>
           {/if}
         </div>
         <div class="kpi">
-          <div class="kpi-label">Signal moyen</div>
+          <div class="kpi-label">{t('audit.kpiSignal')}</div>
           <div class="kpi-val {signalClass(audit.summary.avg_signal_dbm)}">
             {audit.summary.avg_signal_dbm !== null ? `${audit.summary.avg_signal_dbm} dBm` : '--'}
           </div>
@@ -239,8 +240,7 @@
       {#each severityOptions as opt (opt.key)}
         <button
           type="button"
-          class="btn btn-secondary btn-pill"
-          class:active={severityFilter === opt.key}
+          class={['btn btn-secondary btn-pill', { active: severityFilter === opt.key }]}
           onclick={() => (severityFilter = opt.key)}
         >
           {opt.label}
@@ -248,14 +248,14 @@
       {/each}
       <input
         type="search"
-        placeholder="Filtrer les constats..."
+        placeholder={t('audit.searchFindings')}
         bind:value={findingQuery}
       />
     </div>
 
     <div class="stack">
       {#if filteredFindings.length === 0}
-        <div class="sub">Aucun constat pour ce filtre.</div>
+        <div class="sub">{t('audit.noFindings')}</div>
       {:else}
         {#each filteredFindings as f (f.id)}
           <div class="item-card {f.muted ? 'muted-card' : f.severity}">
@@ -263,14 +263,14 @@
               <span>{f.title}</span>
               <div class="finding-actions">
                 {#if f.muted}
-                  <span class="badge info">ignoré</span>
+                  <span class="badge info">{t('audit.mutedBadge')}</span>
                   <button
                     type="button"
                     class="btn btn-secondary btn-pill"
                     disabled={mutingBusy}
                     onclick={() => handleUnmuteClick(f.id)}
                   >
-                    Réactiver
+                    {t('audit.unmute')}
                   </button>
                 {:else}
                   <span class="badge {f.severity}">{f.category} • {f.severity}</span>
@@ -282,7 +282,7 @@
                       onclick={() =>
                         mutingFindingId === f.id ? (mutingFindingId = null) : openMuteBox(f.id)}
                     >
-                      {mutingFindingId === f.id ? 'Annuler' : 'Ignorer'}
+                      {mutingFindingId === f.id ? t('common.cancel') : t('audit.mute')}
                     </button>
                   {/if}
                 {/if}
@@ -294,8 +294,8 @@
 
             {#if f.muted}
               <div class="mute-meta sub">
-                Risque accepté{f.mute_reason ? ` — « ${f.mute_reason} »` : ''}
-                • {f.mute_expires_at ? `expire le ${f.mute_expires_at} UTC` : 'permanent'}
+                {t('audit.riskAccepted')}{f.mute_reason ? ` — « ${f.mute_reason} »` : ''}
+                • {f.mute_expires_at ? t('audit.expiresAt', { date: f.mute_expires_at }) : t('audit.permanent')}
               </div>
             {/if}
 
@@ -309,17 +309,17 @@
               >
                 <input
                   type="text"
-                  placeholder="Motif optionnel (ex. un seul AP assumé)"
+                  placeholder={t('audit.muteReasonPlaceholder')}
                   bind:value={muteReason}
                 />
-                <select aria-label="Durée snooze" bind:value={muteDuration} style="width: auto;">
-                  <option value="7">7 jours</option>
-                  <option value="30">30 jours</option>
-                  <option value="90">90 jours</option>
-                  <option value="">Permanent</option>
+                <select aria-label={t('audit.muteDurationAria')} bind:value={muteDuration} style="width: auto;">
+                  <option value="7">{t('audit.days7')}</option>
+                  <option value="30">{t('audit.days30')}</option>
+                  <option value="90">{t('audit.days90')}</option>
+                  <option value="">{t('audit.durationPerm')}</option>
                 </select>
                 <button type="submit" class="btn btn-pill" disabled={mutingBusy}>
-                  Confirmer
+                  {t('common.confirm')}
                 </button>
               </form>
             {/if}
@@ -334,31 +334,31 @@
   {#if snapshot.classic.connected}
     <section class="card">
       <h2 class="card-title">
-        <span>Sécurité réseau & exposition WAN (Classic API lecture seule)</span>
+        <span>{t('security.title')}</span>
         <span class="sub">
-          UPnP :
+          UPnP:
           {#if snapshot.security.upnp_enabled === true}
-            <strong class="warn">Activé</strong>
+            <strong class="warn">{t('security.upnpEnabled')}</strong>
           {:else if snapshot.security.upnp_enabled === false}
-            <strong class="good">Désactivé</strong>
+            <strong class="good">{t('security.upnpDisabled')}</strong>
           {:else}
-            Non remonté
+            {t('security.upnpUnknown')}
           {/if}
-          • {activePortForwards.length} redirection(s) active(s)
+          • {t('security.pfCount', { count: activePortForwards.length })}
         </span>
       </h2>
 
       {#if activePortForwards.length === 0}
-        <div class="sub">Aucune règle Port Forwarding active détectée sur ce site.</div>
+        <div class="sub">{t('security.noPf')}</div>
       {:else}
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>Règle</th>
-                <th>Proto</th>
-                <th>Port WAN</th>
-                <th>Destination LAN</th>
+                <th>{t('security.colRule')}</th>
+                <th>{t('security.colProto')}</th>
+                <th>{t('security.colWanPort')}</th>
+                <th>{t('security.colLanDest')}</th>
               </tr>
             </thead>
             <tbody>
@@ -379,20 +379,20 @@
 
   <section class="card">
     <h2 class="card-title">
-      <span>Vue détaillée par équipement & AP ({snapshot.devices.length})</span>
-      <span class="sub">Métriques système et radios corrélées par borne</span>
+      <span>{t('devices.title', { count: snapshot.devices.length })}</span>
+      <span class="sub">{t('devices.subtitle')}</span>
     </h2>
     <div class="ap-grid">
       {#each snapshot.devices as dev (dev.id)}
-        {@const devRadios = radiosForDevice(dev)}
-        {@const isOpen = expandedDeviceId === dev.id || snapshot.devices.length <= 2}
+        {const devRadios = $derived(radiosForDevice(dev))}
+        {const isOpen = $derived(expandedDeviceId === dev.id || snapshot.devices.length <= 2)}
         <div class="ap-card">
           <div class="ap-head">
             <div>
               <strong>{dev.name}</strong>
               <span class="sub"> ({dev.model})</span>
               {#if dev.is_ap}<span class="badge info" style="margin-left:0.35rem;">AP</span>{/if}
-              {#if dev.firmware_updatable}<span class="badge warning" style="margin-left:0.3rem;">MAJ FW</span>{/if}
+              {#if dev.firmware_updatable}<span class="badge warning" style="margin-left:0.3rem;">{t('devices.fwUpdate')}</span>{/if}
             </div>
             <div style="display:flex; gap:0.4rem; align-items:center;">
               <span class="badge {dev.state.toLowerCase() === 'online' ? 'online' : 'offline'}">{dev.state}</span>
@@ -402,7 +402,7 @@
                   class="btn btn-secondary btn-pill"
                   onclick={() => (expandedDeviceId = expandedDeviceId === dev.id ? null : dev.id)}
                 >
-                  {isOpen ? 'Réduire' : 'Détails'}
+                  {isOpen ? t('common.collapse') : t('common.details')}
                 </button>
               {/if}
             </div>
@@ -434,8 +434,8 @@
                   <div><strong>{r.band}</strong> • Ch {r.channel ?? '-'} ({r.width_mhz ?? '-'} MHz)</div>
                   <div class="sub">
                     TX {r.tx_power_mode}{r.tx_power_dbm !== null ? ` (${r.tx_power_dbm} dBm)` : ''}
-                    • Occup. {r.channel_util_pct !== null ? `${r.channel_util_pct.toFixed(0)}%` : '-'}
-                    • {r.num_clients ?? 0} clients
+                    • {t('devices.occup')} {r.channel_util_pct !== null ? `${r.channel_util_pct.toFixed(0)}%` : '-'}
+                    • {r.num_clients ?? 0} {t('devices.clientsSuffix')}
                   </div>
                 </div>
               {/each}
@@ -448,17 +448,24 @@
 
   <div class="grid-2">
     <section class="card">
-      <h2 class="card-title"><span>Réseaux / VLANs ({snapshot.networks.length})</span></h2>
+      <h2 class="card-title"><span>{t('networks.title', { count: snapshot.networks.length })}</span></h2>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Nom</th><th>VLAN</th><th>Statut</th><th>WAN</th></tr></thead>
+          <thead>
+            <tr>
+              <th>{t('networks.colName')}</th>
+              <th>{t('networks.colVlan')}</th>
+              <th>{t('networks.colStatus')}</th>
+              <th>{t('networks.colWan')}</th>
+            </tr>
+          </thead>
           <tbody>
             {#each snapshot.networks as n (n.id)}
               <tr>
                 <td><strong>{n.name}</strong> {#if n.is_default}<span class="badge">default</span>{/if}</td>
                 <td class="mono">{n.vlan_id ?? '-'}</td>
-                <td><span class="badge {n.enabled ? 'ok' : 'fail'}">{n.enabled ? 'actif' : 'off'}</span></td>
-                <td>{n.internet_access_enabled === false ? 'Bloqué' : 'Autorisé'}</td>
+                <td><span class="badge {n.enabled ? 'ok' : 'fail'}">{n.enabled ? t('common.active') : t('common.off')}</span></td>
+                <td>{n.internet_access_enabled === false ? t('networks.wanBlocked') : t('networks.wanAllowed')}</td>
               </tr>
             {/each}
           </tbody>
@@ -467,18 +474,25 @@
     </section>
 
     <section class="card">
-      <h2 class="card-title"><span>SSID Wi-Fi ({snapshot.wifis.length})</span></h2>
+      <h2 class="card-title"><span>{t('wifi.title', { count: snapshot.wifis.length })}</span></h2>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>SSID</th><th>Sécurité</th><th>Bandes</th><th>Options</th></tr></thead>
+          <thead>
+            <tr>
+              <th>{t('wifi.colSsid')}</th>
+              <th>{t('wifi.colSecurity')}</th>
+              <th>{t('wifi.colBands')}</th>
+              <th>{t('wifi.colOptions')}</th>
+            </tr>
+          </thead>
           <tbody>
             {#each snapshot.wifis as w (w.id)}
               <tr>
-                <td><strong>{w.name}</strong> {#if !w.enabled}<span class="badge">off</span>{/if}</td>
+                <td><strong>{w.name}</strong> {#if !w.enabled}<span class="badge">{t('common.off')}</span>{/if}</td>
                 <td class="mono">{w.security_type}</td>
                 <td>{w.frequencies_ghz.join(', ') || '-'} GHz</td>
                 <td class="sub">
-                  {w.client_isolation ? 'Isolé' : 'LAN'}
+                  {w.client_isolation ? t('wifi.isolated') : t('wifi.lan')}
                   {w.bss_transition ? ' • 802.11v' : ''}
                   {w.mlo_enabled ? ' • MLO' : ''}
                 </td>
@@ -492,36 +506,35 @@
 
   <section class="card">
     <h2 class="card-title">
-      <span>Vue détaillée par client ({filteredClients.length} / {snapshot.clients.length})</span>
+      <span>{t('clients.title', { shown: filteredClients.length, total: snapshot.clients.length })}</span>
       <span class="sub">
-        {snapshot.classic.connected ? 'Signal, SSID, réseau & fabricant enrichis via Classic API' : 'Active Classic API View Only pour afficher signal, VLAN et fabricant'}
+        {snapshot.classic.connected ? t('clients.classicOn') : t('clients.classicOff')}
       </span>
     </h2>
 
     <div class="filters-row">
       <input
         type="search"
-        placeholder="Rechercher nom, IP, MAC, SSID, fabricant..."
+        placeholder={t('clients.search')}
         bind:value={clientQuery}
       />
       {#each clientTypeOptions as opt (opt.key)}
         <button
           type="button"
-          class="btn btn-secondary btn-pill"
-          class:active={clientTypeFilter === opt.key}
+          class={['btn btn-secondary btn-pill', { active: clientTypeFilter === opt.key }]}
           onclick={() => (clientTypeFilter = opt.key)}
         >
           {opt.label}
         </button>
       {/each}
       <select
-        aria-label="Tri des clients"
+        aria-label={t('clients.sortAria')}
         style="width: auto;"
         bind:value={clientSort}
       >
-        <option value="signal">Trier : pire signal d'abord</option>
-        <option value="name">Trier : nom (A-Z)</option>
-        <option value="ip">Trier : adresse IP</option>
+        <option value="signal">{t('clients.sortSignal')}</option>
+        <option value="name">{t('clients.sortName')}</option>
+        <option value="ip">{t('clients.sortIp')}</option>
       </select>
     </div>
 
@@ -529,17 +542,17 @@
       <table>
         <thead>
           <tr>
-            <th>Client</th>
-            <th>IP / MAC</th>
-            <th>Lien / Réseau</th>
-            <th>SSID & Bande</th>
-            <th>AP</th>
-            <th>Signal</th>
+            <th>{t('clients.colClient')}</th>
+            <th>{t('clients.colIpMac')}</th>
+            <th>{t('clients.colLink')}</th>
+            <th>{t('clients.colSsid')}</th>
+            <th>{t('clients.colAp')}</th>
+            <th>{t('clients.colSignal')}</th>
           </tr>
         </thead>
         <tbody>
           {#if filteredClients.length === 0}
-            <tr><td colspan="6" class="sub">Aucun client ne correspond aux filtres.</td></tr>
+            <tr><td colspan="6" class="sub">{t('clients.empty')}</td></tr>
           {:else}
             {#each filteredClients as c (c.id || c.mac)}
               <tr>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../i18n.svelte';
   import type { BlueprintInput, BlueprintPlan } from '../types';
 
   interface Props {
@@ -53,52 +54,52 @@
 
 <section class="card">
   <h2 class="card-title">
-    <span>Entonnoir de dimensionnement (v2)</span>
-    <span class="sub">Génère le plan cible, la table VLAN/CIDR, la matrice firewall et la checklist auto-vérifiée</span>
+    <span>{t('bp.title')}</span>
+    <span class="sub">{t('bp.subtitle')}</span>
   </h2>
 
   <form onsubmit={handleSubmit}>
     <div class="form-grid">
       <label>
-        Surface à couvrir (m²)
+        {t('bp.surface')}
         <input type="number" min="10" required bind:value={surface_m2} />
       </label>
       <label>
-        Niveaux / Étages
+        {t('bp.floors')}
         <input type="number" min="1" max="5" required bind:value={floors} />
       </label>
       <label>
-        Cloisons principales
+        {t('bp.walls')}
         <select bind:value={wall_material}>
-          <option value="placo">Placo / bois</option>
-          <option value="brique">Brique / plâtre</option>
-          <option value="beton">Béton armé / pierre épaisse</option>
+          <option value="placo">{t('bp.wallPlaco')}</option>
+          <option value="brique">{t('bp.wallBrique')}</option>
+          <option value="beton">{t('bp.wallBeton')}</option>
         </select>
       </label>
       <label>
-        Clients totaux
+        {t('bp.clients')}
         <input type="number" min="1" required bind:value={clients_total} />
       </label>
       <label>
-        Objets IoT
+        {t('bp.iot')}
         <input type="number" min="0" required bind:value={iot_devices} />
       </label>
       <label>
-        Caméras IP
+        {t('bp.cameras')}
         <input type="number" min="0" required bind:value={camera_count} />
       </label>
     </div>
 
     <div class="checks">
-      <label><input type="checkbox" bind:checked={guest_wifi} /> Wi-Fi Invités</label>
-      <label><input type="checkbox" bind:checked={work_vlan} /> VLAN Télétravail</label>
-      <label><input type="checkbox" bind:checked={has_poe_wiring} /> Câblage RJ45 / PoE aux bornes</label>
-      <label><input type="checkbox" bind:checked={isp_bridge_mode} /> Box opérateur en mode Bridge</label>
+      <label><input type="checkbox" bind:checked={guest_wifi} /> {t('bp.guestWifi')}</label>
+      <label><input type="checkbox" bind:checked={work_vlan} /> {t('bp.workVlan')}</label>
+      <label><input type="checkbox" bind:checked={has_poe_wiring} /> {t('bp.poe')}</label>
+      <label><input type="checkbox" bind:checked={isp_bridge_mode} /> {t('bp.bridge')}</label>
     </div>
 
     <div style="margin-top: 1rem;">
       <button type="submit" class="btn" disabled={saving}>
-        {saving ? 'Calcul en cours...' : 'Enregistrer le plan cible & Recalculer l’audit'}
+        {saving ? t('bp.saving') : t('bp.submit')}
       </button>
     </div>
   </form>
@@ -107,14 +108,21 @@
 {#if plan}
   <section class="card">
     <h2 class="card-title">
-      <span>Plan cible recommandé</span>
-      <span class="badge info">{plan.recommended_aps} AP recommandé(s)</span>
+      <span>{t('bp.planTitle')}</span>
+      <span class="badge info">{t('bp.apsRec', { count: plan.recommended_aps })}</span>
     </h2>
 
     {#if plan.vlan_specs.length > 0}
       <div class="table-wrap" style="margin-bottom: 1rem;">
         <table>
-          <thead><tr><th>VLAN</th><th>Zone</th><th>CIDR</th><th>Usage</th></tr></thead>
+          <thead>
+            <tr>
+              <th>{t('bp.colVlan')}</th>
+              <th>{t('bp.colZone')}</th>
+              <th>{t('bp.colCidr')}</th>
+              <th>{t('bp.colPurpose')}</th>
+            </tr>
+          </thead>
           <tbody>
             {#each plan.vlan_specs as v (v.id)}
               <tr>
@@ -131,19 +139,19 @@
 
     <div class="grid-2">
       <div>
-        <div class="sub" style="margin-bottom: 0.4rem;"><strong>Stratégie SSID</strong></div>
+        <div class="sub" style="margin-bottom: 0.4rem;"><strong>{t('bp.ssidStrategy')}</strong></div>
         <ul class="bullet-list">
           {#each plan.ssid_strategy as s}<li>{s}</li>{/each}
         </ul>
 
-        <div class="sub" style="margin: 0.85rem 0 0.4rem;"><strong>Notes Radio & Architecture</strong></div>
+        <div class="sub" style="margin: 0.85rem 0 0.4rem;"><strong>{t('bp.radioNotes')}</strong></div>
         <ul class="bullet-list">
           {#each plan.radio_notes as n}<li>{n}</li>{/each}
         </ul>
       </div>
 
       <div>
-        <div class="sub" style="margin-bottom: 0.4rem;"><strong>Matrice Firewall inter-VLAN</strong></div>
+        <div class="sub" style="margin-bottom: 0.4rem;"><strong>{t('bp.fwMatrix')}</strong></div>
         <ul class="bullet-list">
           {#each plan.firewall_rules as r}<li>{r}</li>{/each}
         </ul>
@@ -163,7 +171,7 @@
     flex-direction: column;
     gap: 0.3rem;
     font-size: 0.83rem;
-    color: #cbd5e1;
+    color: var(--text);
   }
   .checks {
     display: flex;
@@ -187,6 +195,6 @@
     font-size: 0.84rem;
     display: grid;
     gap: 0.32rem;
-    color: #cbd5e1;
+    color: var(--text);
   }
 </style>

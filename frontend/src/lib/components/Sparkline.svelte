@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { t } from '../i18n.svelte';
+
   export interface DataPoint {
     label: string;
     value: number;
@@ -89,7 +91,7 @@
   </div>
 
   {#if points.length < 2}
-    <div class="empty sub">Collecte en cours (minimum 2 snapshots)...</div>
+    <div class="empty sub">{t('sparkline.collecting')}</div>
   {:else}
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <svg

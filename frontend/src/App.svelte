@@ -16,6 +16,7 @@
     testNotify,
     unmuteFinding,
   } from './lib/api';
+  import { getLocale, initLocale, LOCALES, setLocale, t } from './lib/i18n.svelte';
   import type {
     AnalyticsReport,
     AuditEnvelope,
@@ -34,14 +35,6 @@
   import RadioTab from './lib/components/RadioTab.svelte';
 
   type TabId = 'audit' | 'checklist' | 'radio' | 'analytics' | 'blueprint';
-
-  const tabs: Array<{ id: TabId; label: string }> = [
-    { id: 'audit', label: 'Audit, AP & Clients' },
-    { id: 'checklist', label: 'Checklist' },
-    { id: 'radio', label: 'Radio & Temps réel' },
-    { id: 'analytics', label: 'Analytics & Avant/Après' },
-    { id: 'blueprint', label: 'Entonnoir v2' },
-  ];
 
   const defaultBlueprintInput: BlueprintInput = {
     surface_m2: 105,
@@ -82,9 +75,18 @@
   let bpInput = $state<BlueprintInput>(defaultBlueprintInput);
   let bpPlan = $state<BlueprintPlan | null>(null);
 
-  let exportQuery = $derived(
-    selectedSiteId ? `&site=${encodeURIComponent(selectedSiteId)}` : '',
-  );
+  let tabs = $derived<Array<{ id: TabId; label: string }>>([
+    { id: 'audit', label: t('tab.audit') },
+    { id: 'checklist', label: t('tab.checklist') },
+    { id: 'radio', label: t('tab.radio') },
+    { id: 'analytics', label: t('tab.analytics') },
+    { id: 'blueprint', label: t('tab.blueprint') },
+  ]);
+
+  let exportQuery = $derived.by(() => {
+    const sitePart = selectedSiteId ? `&site=${encodeURIComponent(selectedSiteId)}` : '';
+    return `${sitePart}&lang=${encodeURIComponent(getLocale())}`;
+  });
 
   function applyTheme(next: 'dark' | 'light') {
     theme = next;
@@ -186,12 +188,12 @@
       await muteFinding(site, findingId, reason, durationDays);
       notifyToast(
         durationDays
-          ? `Constat ignoré pendant ${durationDays} jours.`
-          : 'Constat ignoré de façon permanente.',
+          ? t('toast.mutedDays', { days: durationDays })
+          : t('toast.mutedPerm'),
       );
       await refreshAll();
     } catch (err) {
-      notifyToast(err instanceof Error ? err.message : 'Erreur lors de la mise en sourdine');
+      notifyToast(err instanceof Error ? err.message : t('toast.muteError'));
     }
   }
 
@@ -199,10 +201,10 @@
     const site = auditData?.audit.site_name || selectedSiteName || undefined;
     try {
       await unmuteFinding(findingId, site);
-      notifyToast('Constat réactivé dans le score et les alertes.');
+      notifyToast(t('toast.unmuted'));
       await refreshAll();
     } catch (err) {
-      notifyToast(err instanceof Error ? err.message : 'Erreur lors de la réactivation');
+      notifyToast(err instanceof Error ? err.message : t('toast.unmuteError'));
     }
   }
 
@@ -211,10 +213,10 @@
     try {
       bpPlan = await saveBlueprint(input);
       bpInput = input;
-      notifyToast('Plan cible enregistré et audit recalculé.');
+      notifyToast(t('toast.bpSaved'));
       await refreshAll();
     } catch (err) {
-      notifyToast(err instanceof Error ? err.message : 'Erreur de sauvegarde');
+      notifyToast(err instanceof Error ? err.message : t('toast.bpError'));
     } finally {
       savingBlueprint = false;
     }
@@ -224,16 +226,19 @@
     try {
       const res = await testNotify();
       if (!res.enabled) {
-        notifyToast(res.message || 'Aucun canal configuré.');
+        notifyToast(res.message || t('toast.notifyDisabled'));
       } else if (res.errors && res.errors.length > 0) {
         notifyToast(
-          `Envoyé : ${(res.delivered ?? []).join(', ') || 'aucun'} | Erreurs : ${res.errors.join(' ; ')}`,
+          t('toast.notifyErrors', {
+            delivered: (res.delivered ?? []).join(', ') || t('common.none'),
+            errors: res.errors.join(' ; '),
+          }),
         );
       } else {
-        notifyToast(`Alerte de test envoyée : ${(res.delivered ?? []).join(', ')}`);
+        notifyToast(t('toast.notifySent', { delivered: (res.delivered ?? []).join(', ') }));
       }
     } catch (err) {
-      notifyToast(err instanceof Error ? err.message : 'Erreur test alerte');
+      notifyToast(err instanceof Error ? err.message : t('toast.notifyError'));
     }
   }
 
@@ -246,6 +251,8 @@
   });
 
   onMount(async () => {
+    initLocale();
+
     try {
       const saved = localStorage.getItem('compagnon-theme');
       if (saved === 'light' || saved === 'dark') {
@@ -278,7 +285,7 @@
 
 {#if !authChecked}
   <main>
-    <div class="sub" style="text-align:center; padding: 3rem 0;">Chargement de Compagnon UniFi...</div>
+    <div class="sub" style="text-align:center; padding: 3rem 0;">{t('status.loadingApp')}</div>
   </main>
 {:else if authEnabled && !authenticated}
   <LoginView {theme} onToggleTheme={toggleTheme} onLogin={handleLogin} />
@@ -286,33 +293,37 @@
   <main>
     <header class="topbar">
       <div class="brand">
-        <img src="/favicon.svg" alt="Logo Compagnon UniFi" class="brand-icon" width="46" height="46" />
+        <img src="/favicon.svg" alt="Compagnon UniFi" class="brand-icon" width="46" height="46" />
         <div>
           <h1>
             Compagnon <span class="brand-accent">UniFi</span>
-            {#if health?.mock_mode}<span class="badge mock">Mode Démo</span>{/if}
+            {#if health?.mock_mode}<span class="badge mock">{t('badge.demo')}</span>{/if}
           </h1>
           <div class="sub status-line">
             {#if health}
               <span>v{health.version}</span>
               <span>•</span>
-              <span>Lecture seule</span>
+              <span>{t('status.readOnly')}</span>
               <span>•</span>
-              <span class:good={health.websocket.connected}>WS {health.websocket.connected ? 'ON' : 'OFF'}</span>
+              <span class={{ good: health.websocket.connected }}>
+                {t('status.ws', { state: health.websocket.connected ? 'ON' : 'OFF' })}
+              </span>
               <span>•</span>
-              <span class:good={health.notifications.any_enabled}>Alertes {health.notifications.any_enabled ? 'ON' : 'OFF'}</span>
+              <span class={{ good: health.notifications.any_enabled }}>
+                {t('status.alerts', { state: health.notifications.any_enabled ? 'ON' : 'OFF' })}
+              </span>
               <span>•</span>
-              <span>{health.saved_snapshots} snapshots</span>
+              <span>{t('status.snapshots', { count: health.saved_snapshots })}</span>
               {#if health.active_mutes > 0}
                 <span>•</span>
-                <span>{health.active_mutes} ignoré(s)</span>
+                <span>{t('status.muted', { count: health.active_mutes })}</span>
               {/if}
               {#if authEnabled && currentUser}
                 <span>•</span>
                 <span>{currentUser}</span>
               {/if}
             {:else}
-              Initialisation...
+              {t('status.init')}
             {/if}
           </div>
         </div>
@@ -321,7 +332,7 @@
       <div class="toolbar">
         {#if sites.length > 0}
           <select
-            aria-label="Site UniFi"
+            aria-label={t('toolbar.siteAria')}
             style="width: auto;"
             bind:value={selectedSiteId}
             onchange={handleSiteChange}
@@ -333,34 +344,45 @@
         {/if}
 
         <button type="button" class="btn" disabled={loading} onclick={refreshAll}>
-          {loading ? 'Audit...' : 'Ré-auditer'}
+          {loading ? t('toolbar.auditing') : t('toolbar.reaudit')}
         </button>
 
         <button
           type="button"
-          class="btn btn-secondary"
-          class:active-toggle={autoRefresh}
+          class={['btn btn-secondary', { 'active-toggle': autoRefresh }]}
           onclick={() => (autoRefresh = !autoRefresh)}
-          title="Actualisation automatique toutes les 60 secondes"
+          title={t('toolbar.autoRefreshTitle')}
         >
-          Auto 60s : {autoRefresh ? 'ON' : 'OFF'}
+          {t('toolbar.autoRefresh', { state: autoRefresh ? 'ON' : 'OFF' })}
         </button>
+
+        <div class="lang-switch" role="group" aria-label={t('toolbar.langAria')}>
+          {#each LOCALES as loc (loc)}
+            <button
+              type="button"
+              class={['lang-btn', { active: getLocale() === loc }]}
+              onclick={() => setLocale(loc)}
+            >
+              {loc.toUpperCase()}
+            </button>
+          {/each}
+        </div>
 
         <button type="button" class="btn btn-secondary" onclick={toggleTheme}>
-          {theme === 'dark' ? 'Clair' : 'Sombre'}
+          {theme === 'dark' ? t('toolbar.themeLight') : t('toolbar.themeDark')}
         </button>
 
-        <a class="btn btn-secondary" href={`/api/export?format=md${exportQuery}`}>Export MD</a>
-        <a class="btn btn-secondary" href={`/api/export?format=json${exportQuery}`}>Export JSON</a>
-        <button type="button" class="btn btn-secondary" onclick={handleTestNotify}>Tester alertes</button>
+        <a class="btn btn-secondary" href={`/api/export?format=md${exportQuery}`}>{t('toolbar.exportMd')}</a>
+        <a class="btn btn-secondary" href={`/api/export?format=json${exportQuery}`}>{t('toolbar.exportJson')}</a>
+        <button type="button" class="btn btn-secondary" onclick={handleTestNotify}>{t('toolbar.testAlerts')}</button>
         <a class="btn btn-secondary" href="/metrics" target="_blank" rel="noreferrer">/metrics</a>
         <button type="button" class="btn btn-secondary" onclick={() => (showRaw = !showRaw)}>
-          {showRaw ? 'Masquer JSON' : 'JSON'}
+          {showRaw ? t('toolbar.hideJson') : t('toolbar.showJson')}
         </button>
 
         {#if authEnabled}
           <button type="button" class="btn btn-secondary" onclick={handleLogout}>
-            Déconnexion
+            {t('toolbar.logout')}
           </button>
         {/if}
       </div>
@@ -377,19 +399,18 @@
     {#if showRaw && auditData}
       <section class="card">
         <h2 class="card-title">
-          <span>Réponse JSON brute (/api/audit)</span>
-          <button type="button" class="btn btn-secondary btn-pill" onclick={() => (showRaw = false)}>Fermer</button>
+          <span>{t('rawJson.title')}</span>
+          <button type="button" class="btn btn-secondary btn-pill" onclick={() => (showRaw = false)}>{t('common.close')}</button>
         </h2>
         <pre class="json-box">{JSON.stringify(auditData, null, 2)}</pre>
       </section>
     {/if}
 
-    <nav class="tabs" aria-label="Navigation principale">
+    <nav class="tabs" aria-label={t('nav.aria')}>
       {#each tabs as tab (tab.id)}
         <button
           type="button"
-          class="tab-btn"
-          class:active={activeTab === tab.id}
+          class={['tab-btn', { active: activeTab === tab.id }]}
           onclick={() => (activeTab = tab.id)}
         >
           {tab.label}

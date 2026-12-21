@@ -5,6 +5,15 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le ve
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-21
+
+### Added
+- **Interface multilingue FR / EN / ES :** switch instantané `FR | EN | ES` sur la page de connexion et dans la barre d'outils (détection automatique de la langue navigateur, persistance `localStorage`, zéro dépendance externe / zéro CDN), couvrant l'ensemble des 5 onglets et formulaires.
+- **Export Markdown multilingue (`src/export.rs`) :** prise en charge du paramètre `?lang=fr|en|es` sur `GET /api/export`.
+
+### Changed
+- Modernisation complète des composants Svelte 5 : remplacement des directives `class:` et `{@const}` dépréciées par la syntaxe native Svelte 5 (`0 errors, 0 warnings` sous `svelte-check` / Vite 8).
+
 ## [0.6.4] - 2026-12-21
 
 ### Fixed
@@ -103,7 +112,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le ve
 ### Added
 - Socle backend Rust (`axum`, `tokio`, `reqwest`/`rustls`, `rusqlite` WAL), entonnoir v0.1 et workflows CI/sécurité.
 
-[Unreleased]: https://github.com/boris22100/compagnon/compare/v0.6.4...HEAD
+[Unreleased]: https://github.com/boris22100/compagnon/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/boris22100/compagnon/compare/v0.6.4...v0.7.0
 [0.6.4]: https://github.com/boris22100/compagnon/compare/v0.6.3...v0.6.4
 [0.6.3]: https://github.com/boris22100/compagnon/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/boris22100/compagnon/compare/v0.6.1...v0.6.2

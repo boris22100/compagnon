@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../i18n.svelte';
   import type { ChecklistEvaluation } from '../types';
 
   interface Props {
@@ -18,10 +19,10 @@
   });
 
   let filterOptions = $derived([
-    { key: 'all', label: `Tous (${items.length})` },
-    { key: 'fail', label: `À faire (${stats.fail})` },
-    { key: 'pass', label: `OK (${stats.pass})` },
-    { key: 'manual', label: `Manuel (${stats.manual})` },
+    { key: 'all', label: t('audit.filterAll', { count: items.length }) },
+    { key: 'fail', label: t('checklist.filterTodo', { count: stats.fail }) },
+    { key: 'pass', label: t('checklist.filterPass', { count: stats.pass }) },
+    { key: 'manual', label: t('checklist.filterManual', { count: stats.manual }) },
   ]);
 
   let filtered = $derived(
@@ -31,20 +32,23 @@
 
 <section class="card">
   <h2 class="card-title">
-    <span>Checklist d'installation & conformité</span>
+    <span>{t('checklist.title')}</span>
     <span class="sub">
       {#if items.length > 0}
-        {stats.pass}/{stats.autoTotal} contrôles auto validés ({stats.pct}%) • {stats.manual} manuel(s)
+        {t('checklist.summary', {
+          pass: stats.pass,
+          total: stats.autoTotal,
+          pct: stats.pct,
+          manual: stats.manual,
+        })}
       {:else}
-        Aucun plan cible enregistré
+        {t('checklist.none')}
       {/if}
     </span>
   </h2>
 
   {#if items.length === 0}
-    <div class="sub">
-      Configure et enregistre ton plan cible dans l'onglet <strong>Entonnoir v2</strong> pour activer la vérification automatique.
-    </div>
+    <div class="sub">{t('checklist.emptyHint')}</div>
   {:else}
     <div class="bar-track" style="height: 10px; margin-bottom: 0.9rem;">
       <div class="bar-fill" style="width: {stats.pct}%"></div>
@@ -54,8 +58,7 @@
       {#each filterOptions as opt (opt.key)}
         <button
           type="button"
-          class="btn btn-secondary btn-pill"
-          class:active={statusFilter === opt.key}
+          class={['btn btn-secondary btn-pill', { active: statusFilter === opt.key }]}
           onclick={() => (statusFilter = opt.key)}
         >
           {opt.label}
@@ -69,11 +72,11 @@
           <div class="item-head">
             <span>{c.title}</span>
             <span class="badge {c.status}">
-              {c.status === 'pass' ? 'OK' : c.status === 'fail' ? 'À faire' : 'Manuel'}
+              {c.status === 'pass' ? 'OK' : c.status === 'fail' ? t('checklist.badgeTodo') : t('checklist.badgeManual')}
             </span>
           </div>
           <div class="sub" style="margin-top: 0.25rem;">
-            <strong>Attendu :</strong> {c.expected} — <strong>Constaté :</strong> {c.evidence}
+            <strong>{t('checklist.expected')}</strong> {c.expected} — <strong>{t('checklist.observed')}</strong> {c.evidence}
           </div>
           <div class="unifi-path">UniFi : {c.unifi_path}</div>
         </div>

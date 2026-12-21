@@ -19,7 +19,7 @@ Service web auto-hébergé en **Rust** et **Docker** conçu comme compagnon **le
 - **Apprentissage continu & Avant / Après :** historique SQLite WAL (30 jours), *baselines* **EWMA / Z-score** sur 7 jours, profil horaire, courbes SVG embarquées et détection automatique des changements de configuration avec calcul d'impact Avant / Après.
 - **Sécurité réseau, lissage & règles ignorables (*snooze*) :** détecte UPnP actif, les redirections de ports sensibles et les objets IoT sur le VLAN principal ; lisse les pics ponctuels de *TX retries* sur 3 relevés et permet d'ignorer un constat assumé (temporairement ou définitivement).
 - **Alerting proactif :** notifications **Discord**, **ntfy**, **Gotify** et **Webhook JSON** avec filtre de sévérité et *cooldown* anti-spam.
-- **Durcissement HTTP & authentification :** en-têtes de sécurité (`CSP`, `X-Frame-Options`, `nosniff`, `Referrer-Policy`, `Permissions-Policy`) écran de connexion dédié (cookie `HttpOnly` / `SameSite=Strict`, anti brute-force 5 échecs / 15 min, anti-injection), rétrocompatibilité Basic Auth + Bearer token (`/metrics`) et sélecteur thème sombre / clair.
+- **Durcissement HTTP & authentification :** en-têtes de sécurité (`CSP`, `X-Frame-Options`, `nosniff`, `Referrer-Policy`, `Permissions-Policy`) écran de connexion dédié (cookie `HttpOnly` / `SameSite=Strict`, anti brute-force 5 échecs / 15 min, anti-injection), rétrocompatibilité Basic Auth + Bearer token (`/metrics`) sélecteur thème sombre / clair et switch de langue **FR / EN / ES**.
 - **Observabilité & Exports :** métriques **Prometheus** (`/metrics`, sans requête supplémentaire vers UniFi) et export complet de l'audit en **Markdown** ou **JSON**.
 
 ## Essayer en 10 secondes (Mode Démo sans routeur)
@@ -104,7 +104,7 @@ docker compose pull && docker compose up -d
 | `DELETE /api/mutes/{finding_id}` | Réactive un constat ignoré |
 | `GET /api/analytics` | Baselines EWMA/Z-score 7j, anomalies et Avant/Après (`?site=...`) |
 | `GET /api/events` | Événements temps réel WebSocket et statut de connexion (`?site=...`) |
-| `GET /api/export` | Téléchargement du rapport (`?format=md` ou `?format=json`, `?site=...`) |
+| `GET /api/export` | Téléchargement du rapport (`?format=md|json`, `?site=...`, `?lang=fr|en|es`) |
 | `POST /api/notify/test` | Envoie une notification de test sur les canaux configurés |
 | `GET /api/history` | 30 derniers snapshots SQLite (`?site=...`) |
 | `POST /api/blueprint` | Calcul et persistance du plan cible v2 |

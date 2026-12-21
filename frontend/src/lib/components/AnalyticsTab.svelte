@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../i18n.svelte';
   import type { AnalyticsReport, HistoryPoint } from '../types';
   import Sparkline from './Sparkline.svelte';
 
@@ -28,12 +29,12 @@
 
 <section class="card">
   <h2 class="card-title">
-    <span>Apprentissage continu (EWMA / Z-score 7j)</span>
+    <span>{t('analytics.title')}</span>
     <span class="sub">
       {#if analytics}
-        {analytics.sample_count} échantillons sur {analytics.window_days}j
+        {t('analytics.meta', { samples: analytics.sample_count, days: analytics.window_days })}
         {#if analytics.peak_hour_utc !== null}
-          • Pic : {String(analytics.peak_hour_utc).padStart(2, '0')}h UTC
+          • {t('analytics.peak', { hour: String(analytics.peak_hour_utc).padStart(2, '0') })}
         {/if}
       {/if}
     </span>
@@ -61,7 +62,7 @@
         {#each analytics.anomalies as an (an.metric)}
           <div class="item-card {an.severity}">
             <div class="item-head">
-              <span>Anomalie statistique : {an.metric}</span>
+              <span>{t('analytics.anomalyTitle', { metric: an.metric })}</span>
               <span class="badge anomaly">Z={an.z_score}</span>
             </div>
             <div class="sub" style="margin-top: 0.25rem;">{an.message}</div>
@@ -71,19 +72,24 @@
     {/if}
 
     <div class="charts-grid">
-      <Sparkline title="Score de santé" unit="/100" color="#4ade80" points={scorePoints} minFloor={0} maxCeil={100} />
-      <Sparkline title="Clients actifs" color="#38bdf8" points={clientPoints} minFloor={0} />
-      <Sparkline title="TX Retries max" unit="%" color="#f59e0b" points={retryPoints} minFloor={0} />
+      <Sparkline title={t('analytics.chartScore')} unit="/100" color="#4ade80" points={scorePoints} minFloor={0} maxCeil={100} />
+      <Sparkline title={t('analytics.chartClients')} color="#38bdf8" points={clientPoints} minFloor={0} />
+      <Sparkline title={t('analytics.chartRetries')} unit="%" color="#f59e0b" points={retryPoints} minFloor={0} />
     </div>
 
     {#if analytics.hourly_profile.length > 0}
       <div style="margin-top: 1rem;">
-        <div class="sub" style="margin-bottom: 0.45rem;">Profil horaire moyen (clients actifs par heure UTC)</div>
+        <div class="sub" style="margin-bottom: 0.45rem;">{t('analytics.hourlyTitle')}</div>
         <div class="hourly-bars">
           {#each analytics.hourly_profile as hb (hb.hour_utc)}
             <div
               class="h-col"
-              title="{String(hb.hour_utc).padStart(2, '0')}h UTC : {hb.avg_clients} clients moy., score {hb.avg_score}/100 ({hb.samples} pts)"
+              title={t('analytics.hourlyTooltip', {
+                hour: String(hb.hour_utc).padStart(2, '0'),
+                clients: hb.avg_clients,
+                score: hb.avg_score,
+                samples: hb.samples,
+              })}
             >
               <div class="h-bar-wrap">
                 <div
@@ -102,12 +108,10 @@
 
 <div class="grid-2">
   <section class="card">
-    <h2 class="card-title"><span>Changements détectés (Avant / Après)</span></h2>
+    <h2 class="card-title"><span>{t('analytics.changesTitle')}</span></h2>
     <div class="stack">
       {#if !analytics || analytics.change_impacts.length === 0}
-        <div class="sub">
-          Aucun changement de configuration détecté pour ce site. Dès que tu modifies un VLAN, un SSID ou un canal, un marqueur Avant/Après apparaîtra ici.
-        </div>
+        <div class="sub">{t('analytics.noChanges')}</div>
       {:else}
         {#each analytics.change_impacts as c (c.id)}
           <div class="item-card {c.verdict}">
@@ -116,10 +120,10 @@
               <span class="badge {c.verdict}">{c.verdict} ({c.samples_after} pts)</span>
             </div>
             <div class="sub" style="margin-top: 0.25rem;">
-              Score : {c.score_before} → {c.score_after ?? '...'}
+              {t('analytics.colScore')} : {c.score_before} → {c.score_after ?? '...'}
               {#if c.delta_score !== null} ({c.delta_score >= 0 ? '+' : ''}{c.delta_score}){/if}
-              {#if c.delta_retries !== null} • Retries : {c.delta_retries >= 0 ? '+' : ''}{c.delta_retries}%{/if}
-              {#if c.delta_signal !== null} • Signal : {c.delta_signal >= 0 ? '+' : ''}{c.delta_signal} dBm{/if}
+              {#if c.delta_retries !== null} • {t('analytics.colRetries')} : {c.delta_retries >= 0 ? '+' : ''}{c.delta_retries}%{/if}
+              {#if c.delta_signal !== null} • {t('clients.colSignal')} : {c.delta_signal >= 0 ? '+' : ''}{c.delta_signal} dBm{/if}
             </div>
           </div>
         {/each}
@@ -128,13 +132,21 @@
   </section>
 
   <section class="card">
-    <h2 class="card-title"><span>Historique récent (SQLite WAL)</span></h2>
+    <h2 class="card-title"><span>{t('analytics.historyTitle')}</span></h2>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Date (UTC)</th><th>Score</th><th>AP</th><th>Clients</th><th>Retries</th></tr></thead>
+        <thead>
+          <tr>
+            <th>{t('analytics.colDate')}</th>
+            <th>{t('analytics.colScore')}</th>
+            <th>{t('analytics.colAp')}</th>
+            <th>{t('analytics.colClients')}</th>
+            <th>{t('analytics.colRetries')}</th>
+          </tr>
+        </thead>
         <tbody>
           {#if history.length === 0}
-            <tr><td colspan="5" class="sub">Aucun snapshot enregistré</td></tr>
+            <tr><td colspan="5" class="sub">{t('analytics.noHistory')}</td></tr>
           {:else}
             {#each history.slice(0, 14) as h (h.id)}
               <tr>

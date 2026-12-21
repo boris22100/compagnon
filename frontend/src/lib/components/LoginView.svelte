@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { getLocale, LOCALES, setLocale, t } from '../i18n.svelte';
+
   interface Props {
     theme: 'dark' | 'light';
     onToggleTheme: () => void;
@@ -21,7 +23,7 @@
       await onLogin(username.trim(), password, rememberMe);
       password = '';
     } catch (err) {
-      errorMsg = err instanceof Error ? err.message : 'Échec de connexion';
+      errorMsg = err instanceof Error ? err.message : t('login.failed');
     } finally {
       submitting = false;
     }
@@ -29,18 +31,29 @@
 </script>
 
 <div class="login-shell">
-  <div class="login-theme">
+  <div class="login-controls">
+    <div class="lang-switch" role="group" aria-label={t('toolbar.langAria')}>
+      {#each LOCALES as loc (loc)}
+        <button
+          type="button"
+          class={['lang-btn', { active: getLocale() === loc }]}
+          onclick={() => setLocale(loc)}
+        >
+          {loc.toUpperCase()}
+        </button>
+      {/each}
+    </div>
     <button type="button" class="btn btn-secondary btn-pill" onclick={onToggleTheme}>
-      {theme === 'dark' ? 'Thème clair' : 'Thème sombre'}
+      {theme === 'dark' ? t('toolbar.themeLightFull') : t('toolbar.themeDarkFull')}
     </button>
   </div>
 
-  <section class="card login-card" aria-label="Connexion Compagnon UniFi">
+  <section class="card login-card" aria-label={t('login.aria')}>
     <div class="login-brand">
       <img src="/favicon.svg" alt="Compagnon UniFi" width="54" height="54" />
       <div>
         <h1>Compagnon <span class="accent">UniFi</span></h1>
-        <div class="sub">Audit radio • Dimensionnement • Lecture seule</div>
+        <div class="sub">{t('brand.tagline')}</div>
       </div>
     </div>
 
@@ -52,7 +65,7 @@
 
     <form class="login-form" onsubmit={handleSubmit}>
       <label>
-        Identifiant
+        {t('login.username')}
         <input
           type="text"
           autocomplete="username"
@@ -63,7 +76,7 @@
       </label>
 
       <label>
-        Mot de passe
+        {t('login.password')}
         <input
           type="password"
           autocomplete="current-password"
@@ -75,11 +88,11 @@
 
       <label class="remember-row">
         <input type="checkbox" bind:checked={rememberMe} />
-        <span>Conserver la session active (30 jours)</span>
+        <span>{t('login.rememberMe')}</span>
       </label>
 
       <button type="submit" class="btn" disabled={submitting} style="width: 100%; padding: 0.65rem;">
-        {submitting ? 'Vérification...' : 'Se connecter'}
+        {submitting ? t('login.submitting') : t('login.submit')}
       </button>
     </form>
   </section>
@@ -95,10 +108,13 @@
     padding: 1.5rem;
     position: relative;
   }
-  .login-theme {
+  .login-controls {
     position: absolute;
     top: 1.15rem;
     right: 1.25rem;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
   }
   .login-card {
     width: 100%;
