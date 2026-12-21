@@ -5,6 +5,11 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le ve
 
 ## [Unreleased]
 
+## [0.7.3] - 2026-12-21
+
+### Improved
+- **Diagnostic réseau / TLS (`src/unifi.rs`) :** journalisation de la chaîne d'erreur `source()` complète de `reqwest` (`error sending request | cause: ...`) sur l'API v1 et Classic API afin d'identifier immédiatement les erreurs DNS, TCP, timeout ou TLS (`rustls` / `webpki`).
+
 ## [0.7.2] - 2026-12-21
 
 ### Security
@@ -131,7 +136,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le ve
 ### Added
 - Socle backend Rust (`axum`, `tokio`, `reqwest`/`rustls`, `rusqlite` WAL), entonnoir v0.1 et workflows CI/sécurité.
 
-[Unreleased]: https://github.com/boris22100/compagnon/compare/v0.7.2...HEAD
+[Unreleased]: https://github.com/boris22100/compagnon/compare/v0.7.3...HEAD
+[0.7.3]: https://github.com/boris22100/compagnon/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/boris22100/compagnon/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/boris22100/compagnon/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/boris22100/compagnon/compare/v0.6.4...v0.7.0

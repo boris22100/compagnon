@@ -203,6 +203,19 @@ pub struct SiteSnapshot {
     pub security: SecurityTelemetry,
 }
 
+fn format_error_chain(err: &(dyn std::error::Error + 'static)) -> String {
+    let mut parts = vec![err.to_string()];
+    let mut current = err.source();
+    while let Some(cause) = current {
+        let msg = cause.to_string();
+        if parts.last().map(String::as_str) != Some(msg.as_str()) {
+            parts.push(msg);
+        }
+        current = cause.source();
+    }
+    parts.join(" | cause: ")
+}
+
 pub fn parse_pem_certificates(pem: &str) -> Vec<Vec<u8>> {
     let mut certs = Vec::new();
     let mut in_block = false;
@@ -361,7 +374,7 @@ impl UnifiClient {
             .header("Accept", "application/json")
             .send()
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| format_error_chain(&e))?;
 
         let status = resp.status().as_u16();
         let body: Value = resp
@@ -475,7 +488,12 @@ impl UnifiClient {
             .json(&payload)
             .send()
             .await
-            .map_err(|e| (format!("Échec connexion Classic API : {}", e), None))?;
+            .map_err(|e| {
+                (
+                    format!("Échec connexion Classic API : {}", format_error_chain(&e)),
+                    None,
+                )
+            })?;
 
         let status = resp.status().as_u16();
         if (200..300).contains(&status) {
@@ -513,7 +531,15 @@ impl UnifiClient {
                 .json(&payload)
                 .send()
                 .await
-                .map_err(|e| (format!("Échec connexion Classic API legacy : {}", e), None))?;
+                .map_err(|e| {
+                    (
+                        format!(
+                            "Échec connexion Classic API legacy : {}",
+                            format_error_chain(&e)
+                        ),
+                        None,
+                    )
+                })?;
             let status2 = resp2.status().as_u16();
             if (200..300).contains(&status2) {
                 let cookie = extract_cookie_header(resp2.headers())
@@ -627,7 +653,7 @@ impl UnifiClient {
             req = req.header("X-CSRF-Token", csrf);
         }
 
-        let resp = req.send().await.map_err(|e| (0, e.to_string()))?;
+        let resp = req.send().await.map_err(|e| (0, format_error_chain(&e)))?;
         let status = resp.status().as_u16();
         if !(200..300).contains(&status) {
             let body_txt = resp.text().await.unwrap_or_default();
@@ -2033,6 +2059,30 @@ fn parse_client(raw: &Value) -> ClientInfo {
 mod tests {
     use super::*;
     use reqwest::header::HeaderValue;
+
+    #[test]
+    fn formats_nested_error_sources() {
+        #[derive(Debug)]
+        struct Outer(&'static str, Option<Box<dyn std::error::Error + 'static>>);
+        impl std::fmt::Display for Outer {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                write!(f, "{}", self.0)
+            }
+        }
+        impl std::error::Error for Outer {
+            fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+                self.1.as_deref()
+            }
+        }
+
+        let root = Outer("invalid peer certificate: IP mismatch", None);
+        let mid = Outer("tls handshake failed", Some(Box::new(root)));
+        let top = Outer("error sending request", Some(Box::new(mid)));
+        assert_eq!(
+            format_error_chain(&top),
+            "error sending request | cause: tls handshake failed | cause: invalid peer certificate: IP mismatch"
+        );
+    }
 
     #[test]
     fn parses_pem_certificate_blocks() {
