@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { t } from '../i18n.svelte';
+  import { t, tCategory, tSeverity } from '../i18n.svelte';
   import type { AuditReport, DeviceInfo, RadioInfo, SiteSnapshot } from '../types';
 
   interface Props {
@@ -273,7 +273,7 @@
                     {t('audit.unmute')}
                   </button>
                 {:else}
-                  <span class="badge {f.severity}">{f.category} • {f.severity}</span>
+                  <span class="badge {f.severity}">{tCategory(f.category)} • {tSeverity(f.severity)}</span>
                   {#if f.severity !== 'ok'}
                     <button
                       type="button"

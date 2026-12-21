@@ -766,3 +766,130 @@ export function t(key: TranslationKey, params?: Record<string, string | number>)
   }
   return text;
 }
+
+const severityLabels: Record<Locale, Record<string, string>> = {
+  fr: { critical: 'critique', warning: 'warning', info: 'info', ok: 'ok' },
+  en: { critical: 'critical', warning: 'warning', info: 'info', ok: 'ok' },
+  es: { critical: 'crítico', warning: 'aviso', info: 'info', ok: 'ok' },
+};
+
+const categoryLabels: Record<Locale, Record<string, string>> = {
+  fr: {
+    devices: 'équipements',
+    wifi: 'wifi',
+    radio: 'radio',
+    vlans: 'vlans',
+    security: 'sécurité',
+    blueprint: 'plan',
+  },
+  en: {
+    devices: 'devices',
+    wifi: 'wifi',
+    radio: 'radio',
+    vlans: 'vlans',
+    security: 'security',
+    blueprint: 'blueprint',
+  },
+  es: {
+    devices: 'dispositivos',
+    wifi: 'wifi',
+    radio: 'radio',
+    vlans: 'vlans',
+    security: 'seguridad',
+    blueprint: 'plan',
+  },
+};
+
+const statusLabels: Record<Locale, Record<string, string>> = {
+  fr: {
+    normal: 'normal',
+    ok: 'ok',
+    anomaly: 'anomalie',
+    collecting: 'collecte',
+    improved: 'amélioré',
+    degraded: 'dégradé',
+    neutral: 'neutre',
+    stable: 'stable',
+  },
+  en: {
+    normal: 'normal',
+    ok: 'ok',
+    anomaly: 'anomaly',
+    collecting: 'collecting',
+    improved: 'improved',
+    degraded: 'degraded',
+    neutral: 'neutral',
+    stable: 'stable',
+  },
+  es: {
+    normal: 'normal',
+    ok: 'ok',
+    anomaly: 'anomalía',
+    collecting: 'recopilando',
+    improved: 'mejorado',
+    degraded: 'degradado',
+    neutral: 'neutral',
+    stable: 'estable',
+  },
+};
+
+const metricLabels: Record<Locale, Record<string, string>> = {
+  fr: {
+    health_score: 'Score de santé',
+    score: 'Score de santé',
+    clients_count: 'Clients actifs',
+    clients: 'Clients actifs',
+    max_tx_retries_pct: 'TX Retries max',
+    tx_retries: 'TX Retries max',
+    retries: 'TX Retries max',
+    avg_signal_dbm: 'Signal moyen',
+    signal: 'Signal moyen',
+    avg_channel_util_pct: 'Occupation canal',
+    channel_util: 'Occupation canal',
+    sticky_clients_count: 'Clients faibles',
+  },
+  en: {
+    health_score: 'Health score',
+    score: 'Health score',
+    clients_count: 'Active clients',
+    clients: 'Active clients',
+    max_tx_retries_pct: 'Max TX Retries',
+    tx_retries: 'Max TX Retries',
+    retries: 'Max TX Retries',
+    avg_signal_dbm: 'Average signal',
+    signal: 'Average signal',
+    avg_channel_util_pct: 'Channel utilization',
+    channel_util: 'Channel utilization',
+    sticky_clients_count: 'Weak clients',
+  },
+  es: {
+    health_score: 'Puntuación de salud',
+    score: 'Puntuación de salud',
+    clients_count: 'Clientes activos',
+    clients: 'Clientes activos',
+    max_tx_retries_pct: 'TX Retries máx.',
+    tx_retries: 'TX Retries máx.',
+    retries: 'TX Retries máx.',
+    avg_signal_dbm: 'Señal media',
+    signal: 'Señal media',
+    avg_channel_util_pct: 'Uso del canal',
+    channel_util: 'Uso del canal',
+    sticky_clients_count: 'Clientes débiles',
+  },
+};
+
+export function tSeverity(sev: string): string {
+  return severityLabels[currentLocale][sev.toLowerCase()] ?? sev;
+}
+
+export function tCategory(cat: string): string {
+  return categoryLabels[currentLocale][cat.toLowerCase()] ?? cat;
+}
+
+export function tStatus(status: string): string {
+  return statusLabels[currentLocale][status.toLowerCase()] ?? status;
+}
+
+export function tMetric(metric: string, fallback: string): string {
+  return metricLabels[currentLocale][metric.toLowerCase()] ?? fallback;
+}

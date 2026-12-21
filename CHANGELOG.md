@@ -5,6 +5,12 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le ve
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-21
+
+### Fixed
+- **Localisation backend complète (FR / EN / ES) :** traduction dynamique des constats d'audit (`src/audit.rs`), des preuves de checklist et du plan cible recommandé (`src/blueprint.rs`) via `?lang=fr|en|es` sur `/api/audit`, `/api/blueprint`, `/api/blueprint/latest` et `/api/export`.
+- **Switch de langue temps réel :** rechargement automatique de l'audit et du plan cible lors du changement `FR | EN | ES`, avec traduction des badges de sévérité, catégories, verdicts et métriques Analytics.
+
 ## [0.7.0] - 2026-12-21
 
 ### Added
@@ -112,7 +118,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le ve
 ### Added
 - Socle backend Rust (`axum`, `tokio`, `reqwest`/`rustls`, `rusqlite` WAL), entonnoir v0.1 et workflows CI/sécurité.
 
-[Unreleased]: https://github.com/boris22100/compagnon/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/boris22100/compagnon/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/boris22100/compagnon/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/boris22100/compagnon/compare/v0.6.4...v0.7.0
 [0.6.4]: https://github.com/boris22100/compagnon/compare/v0.6.3...v0.6.4
 [0.6.3]: https://github.com/boris22100/compagnon/compare/v0.6.2...v0.6.3

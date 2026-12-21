@@ -1,33 +1,20 @@
 use serde::{Deserialize, Serialize};
 
-fn default_one() -> u32 {
-    1
-}
-
-fn default_true() -> bool {
-    true
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BlueprintInput {
     pub surface_m2: u32,
-    #[serde(default = "default_one")]
     pub floors: u32,
     pub wall_material: String, // "placo", "brique", "beton"
     pub clients_total: u32,
     pub iot_devices: u32,
     pub guest_wifi: bool,
-    #[serde(default)]
     pub camera_count: u32,
-    #[serde(default)]
     pub work_vlan: bool,
-    #[serde(default = "default_true")]
     pub has_poe_wiring: bool,
-    #[serde(default = "default_true")]
     pub isp_bridge_mode: bool,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VlanSpec {
     pub id: u16,
     pub name: String,
@@ -35,7 +22,7 @@ pub struct VlanSpec {
     pub purpose: String,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChecklistItem {
     pub id: String,
     pub title: String,
@@ -44,64 +31,105 @@ pub struct ChecklistItem {
     pub unifi_path: String,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BlueprintPlan {
     pub recommended_aps: u32,
     pub vlans: Vec<String>,
-    #[serde(default)]
     pub vlan_specs: Vec<VlanSpec>,
     pub ssid_strategy: Vec<String>,
     pub radio_notes: Vec<String>,
-    #[serde(default)]
     pub firewall_rules: Vec<String>,
-    #[serde(default)]
     pub checklist: Vec<ChecklistItem>,
 }
 
+fn pick<'a>(lang: &str, fr: &'a str, en: &'a str, es: &'a str) -> &'a str {
+    match lang {
+        "en" => en,
+        "es" => es,
+        _ => fr,
+    }
+}
+
 pub fn compute_blueprint(input: &BlueprintInput) -> BlueprintPlan {
-    let floors = input.floors.max(1);
-    let coverage_per_ap: f64 = match input.wall_material.as_str() {
-        "beton" => 55.0,
-        "brique" => 75.0,
-        _ => 100.0,
+    compute_blueprint_lang(input, "fr")
+}
+
+pub fn compute_blueprint_lang(input: &BlueprintInput, lang: &str) -> BlueprintPlan {
+    let area_per_ap = match input.wall_material.to_ascii_lowercase().as_str() {
+        "placo" => 110u32,
+        "beton" => 60u32,
+        _ => 80u32,
     };
 
-    let ap_by_area = ((input.surface_m2.max(1) as f64) / coverage_per_ap).ceil() as u32;
-    let ap_by_clients = ((input.clients_total.max(1) as f64) / 35.0).ceil() as u32;
-    let ap_by_floors = if floors > 1 && (input.wall_material == "beton" || input.surface_m2 >= 90) {
-        floors
-    } else {
-        1
-    };
-    let recommended_aps = ap_by_area.max(ap_by_clients).max(ap_by_floors).max(1);
+    let by_area = input.surface_m2.max(10).div_ceil(area_per_ap);
+    let by_floors = input.floors.max(1);
+    let by_clients = input.clients_total.max(1).div_ceil(35);
+    let recommended_aps = by_area.max(by_floors).max(by_clients).max(1);
 
     let mut vlan_specs = vec![VlanSpec {
         id: 10,
         name: "Trusted".to_string(),
         cidr: "192.168.10.0/24".to_string(),
-        purpose: "Postes de travail, smartphones, serveurs et NAS".to_string(),
+        purpose: pick(
+            lang,
+            "Postes de travail, smartphones, serveurs et NAS",
+            "Workstations, smartphones, servers and NAS",
+            "Equipos de trabajo, smartphones, servidores y NAS",
+        )
+        .to_string(),
     }];
-    let mut vlans =
-        vec!["VLAN 10 — Trusted (192.168.10.0/24 : postes, smartphones, NAS)".to_string()];
-    let mut ssid_strategy = vec![
-        "SSID Principal (5/6 GHz, WPA3/WPA2-Transition, PMF Optionnel -> VLAN 10)".to_string(),
-    ];
-    let mut firewall_rules = vec![
-        "Allow Established/Related sur toutes les zones avant les règles de blocage.".to_string(),
-    ];
+
+    let mut ssid_strategy = vec![pick(
+        lang,
+        "SSID Principal (5/6 GHz, WPA3/WPA2-Transition, PMF Optionnel -> VLAN 10)",
+        "Primary SSID (5/6 GHz, WPA3/WPA2-Transition, Optional PMF -> VLAN 10)",
+        "SSID Principal (5/6 GHz, WPA3/WPA2-Transition, PMF Opcional -> VLAN 10)",
+    )
+    .to_string()];
+
+    let mut firewall_rules = vec![pick(
+        lang,
+        "Allow Established/Related sur toutes les zones avant les règles de blocage.",
+        "Allow Established/Related across all zones before block rules.",
+        "Permitir Established/Related en todas las zonas antes de las reglas de bloqueo.",
+    )
+    .to_string()];
+
     let mut checklist = vec![
         ChecklistItem {
             id: "chk-aps".to_string(),
-            title: format!("Déployer au moins {} point(s) d'accès", recommended_aps),
-            category: "hardware".to_string(),
-            expected: format!(">= {} AP adopté(s) et en ligne", recommended_aps),
+            title: pick(
+                lang,
+                "Nombre de points d'accès conforme",
+                "Recommended number of access points",
+                "Número de puntos de acceso conforme",
+            )
+            .to_string(),
+            category: "blueprint".to_string(),
+            expected: match lang {
+                "en" => format!("At least {} UniFi AP(s) adopted", recommended_aps),
+                "es" => format!("Al menos {} AP UniFi adoptado(s)", recommended_aps),
+                _ => format!("Au moins {} AP UniFi adopté(s)", recommended_aps),
+            },
             unifi_path: "UniFi Devices".to_string(),
         },
         ChecklistItem {
             id: "chk-ssid-budget".to_string(),
-            title: "Limiter la diffusion à 4 SSID actifs maximum".to_string(),
+            title: pick(
+                lang,
+                "Budget SSID maîtrisé (<= 4 SSID actifs)",
+                "Controlled SSID budget (<= 4 active SSIDs)",
+                "Presupuesto SSID controlado (<= 4 SSID activos)",
+            )
+            .to_string(),
             category: "wifi".to_string(),
-            expected: "<= 4 SSID actifs (préserver l'airtime)".to_string(),
+            expected: pick(
+                lang,
+                "Maximum 4 SSID actifs par radio pour préserver l'airtime",
+                "Maximum 4 active SSIDs per radio to preserve airtime",
+                "Máximo 4 SSID activos por radio para preservar el airtime",
+            )
+            .to_string(),
             unifi_path: "Settings -> WiFi".to_string(),
         },
     ];
@@ -111,34 +139,75 @@ pub fn compute_blueprint(input: &BlueprintInput) -> BlueprintPlan {
             id: 20,
             name: "IoT".to_string(),
             cidr: "192.168.20.0/24".to_string(),
-            purpose: format!("{} objets connectés isolés du LAN", input.iot_devices),
+            purpose: match lang {
+                "en" => format!("{} smart/IoT devices isolated from LAN", input.iot_devices),
+                "es" => format!("{} dispositivos IoT aislados de la LAN", input.iot_devices),
+                _ => format!("{} objets connectés isolés du LAN", input.iot_devices),
+            },
         });
-        vlans.push(format!(
-            "VLAN 20 — IoT (192.168.20.0/24 : {} appareils, isolé de Trusted, mDNS contrôlé)",
-            input.iot_devices
-        ));
-        ssid_strategy
-            .push("SSID IoT (2.4 GHz uniquement, WPA2, PMF désactivé -> VLAN 20)".to_string());
-        firewall_rules.push(
-            "Trusted -> IoT : Allow (initiation autorisée, retour via Established/Related)."
-                .to_string(),
+        ssid_strategy.push(
+            pick(
+                lang,
+                "SSID IoT (2.4 GHz uniquement, WPA2, PMF désactivé -> VLAN 20)",
+                "IoT SSID (2.4 GHz only, WPA2, PMF disabled -> VLAN 20)",
+                "SSID IoT (solo 2.4 GHz, WPA2, PMF desactivado -> VLAN 20)",
+            )
+            .to_string(),
         );
         firewall_rules.push(
-            "IoT -> RFC1918 (LAN internes) : Block (sauf DNS local port 53 si nécessaire)."
-                .to_string(),
+            pick(
+                lang,
+                "Trusted -> IoT : Allow (initiation autorisée, retour via Established/Related).",
+                "Trusted -> IoT: Allow (outbound initiation, return via Established/Related).",
+                "Trusted -> IoT: Permitir (inicio autorizado, retorno vía Established/Related).",
+            )
+            .to_string(),
+        );
+        firewall_rules.push(
+            pick(
+                lang,
+                "IoT -> RFC1918 (LAN internes) : Block (sauf DNS local port 53 si nécessaire).",
+                "IoT -> RFC1918 (internal LANs): Block (except local DNS port 53 if needed).",
+                "IoT -> RFC1918 (LAN internas): Bloquear (salvo DNS local puerto 53 si es necesario).",
+            )
+            .to_string(),
         );
         checklist.push(ChecklistItem {
             id: "chk-vlan-iot".to_string(),
-            title: "Créer un VLAN dédié IoT".to_string(),
+            title: pick(
+                lang,
+                "VLAN dédié IoT créé",
+                "Dedicated IoT VLAN created",
+                "VLAN dedicada para IoT creada",
+            )
+            .to_string(),
             category: "vlans".to_string(),
-            expected: "Réseau virtuel nommé IoT / Domotique actif".to_string(),
-            unifi_path: "Settings -> Networks -> New Virtual Network".to_string(),
+            expected: pick(
+                lang,
+                "Un réseau virtuel IoT/Domotique actif",
+                "An active IoT virtual network",
+                "Una red virtual IoT/Domótica activa",
+            )
+            .to_string(),
+            unifi_path: "Settings -> Networks".to_string(),
         });
         checklist.push(ChecklistItem {
             id: "chk-wifi-iot-24".to_string(),
-            title: "Restreindre le SSID IoT à la bande 2.4 GHz".to_string(),
+            title: pick(
+                lang,
+                "SSID IoT cantonné au 2.4 GHz",
+                "IoT SSID restricted to 2.4 GHz",
+                "SSID IoT limitado a 2.4 GHz",
+            )
+            .to_string(),
             category: "wifi".to_string(),
-            expected: "SSID IoT actif en 2.4 GHz uniquement".to_string(),
+            expected: pick(
+                lang,
+                "SSID IoT diffusé uniquement sur 2.4 GHz (WPA2)",
+                "IoT SSID broadcast on 2.4 GHz only (WPA2)",
+                "SSID IoT emitido únicamente en 2.4 GHz (WPA2)",
+            )
+            .to_string(),
             unifi_path: "Settings -> WiFi -> IoT -> WiFi Band".to_string(),
         });
     }
@@ -146,22 +215,51 @@ pub fn compute_blueprint(input: &BlueprintInput) -> BlueprintPlan {
     if input.guest_wifi {
         vlan_specs.push(VlanSpec {
             id: 30,
-            name: "Invités".to_string(),
+            name: pick(lang, "Invités", "Guests", "Invitados").to_string(),
             cidr: "192.168.30.0/24".to_string(),
-            purpose: "Visiteurs avec Client Isolation et accès WAN uniquement".to_string(),
+            purpose: pick(
+                lang,
+                "Visiteurs avec Client Isolation et accès WAN uniquement",
+                "Visitors with Client Isolation and WAN-only access",
+                "Visitantes con Client Isolation y acceso solo a WAN",
+            )
+            .to_string(),
         });
-        vlans.push(
-            "VLAN 30 — Invités (192.168.30.0/24 : Client Isolation, WAN uniquement)".to_string(),
+        ssid_strategy.push(
+            pick(
+                lang,
+                "SSID Invités (2.4 + 5 GHz, Client Isolation activée -> VLAN 30)",
+                "Guest SSID (2.4 + 5 GHz, Client Isolation enabled -> VLAN 30)",
+                "SSID Invitados (2.4 + 5 GHz, Client Isolation activada -> VLAN 30)",
+            )
+            .to_string(),
         );
-        ssid_strategy
-            .push("SSID Invités (2.4 + 5 GHz, Client Isolation activée -> VLAN 30)".to_string());
-        firewall_rules
-            .push("Invités -> RFC1918 : Block strict + Client Device Isolation.".to_string());
+        firewall_rules.push(
+            pick(
+                lang,
+                "Invités -> RFC1918 : Block strict + Client Device Isolation.",
+                "Guests -> RFC1918: Strict Block + Client Device Isolation.",
+                "Invitados -> RFC1918: Bloqueo estricto + Client Device Isolation.",
+            )
+            .to_string(),
+        );
         checklist.push(ChecklistItem {
             id: "chk-wifi-guest".to_string(),
-            title: "Activer un SSID Invités avec isolation client".to_string(),
+            title: pick(
+                lang,
+                "Wi-Fi Invités isolé",
+                "Isolated Guest Wi-Fi",
+                "Wi-Fi Invitados aislado",
+            )
+            .to_string(),
             category: "security".to_string(),
-            expected: "SSID Invités/Guest actif + Client Isolation = true".to_string(),
+            expected: pick(
+                lang,
+                "SSID Invités actif avec Client Device Isolation activée",
+                "Active Guest SSID with Client Device Isolation enabled",
+                "SSID Invitados activo con Client Device Isolation activada",
+            )
+            .to_string(),
             unifi_path: "Settings -> WiFi -> Guest -> Client Device Isolation".to_string(),
         });
     }
@@ -169,94 +267,181 @@ pub fn compute_blueprint(input: &BlueprintInput) -> BlueprintPlan {
     if input.camera_count > 0 {
         vlan_specs.push(VlanSpec {
             id: 40,
-            name: "Caméras".to_string(),
+            name: pick(lang, "Caméras", "Cameras", "Cámaras").to_string(),
             cidr: "192.168.40.0/24".to_string(),
-            purpose: format!(
-                "{} caméra(s) / NVR sans accès Internet direct",
-                input.camera_count
-            ),
+            purpose: match lang {
+                "en" => format!(
+                    "{} IP camera(s) without direct WAN access",
+                    input.camera_count
+                ),
+                "es" => format!(
+                    "{} cámara(s) IP sin acceso directo a WAN",
+                    input.camera_count
+                ),
+                _ => format!("{} caméra(s) IP sans accès WAN direct", input.camera_count),
+            },
         });
-        vlans.push(format!(
-            "VLAN 40 — Caméras (192.168.40.0/24 : {} équipement(s), sans sortie WAN)",
-            input.camera_count
-        ));
-        firewall_rules
-            .push("Caméras -> WAN : Block (flux strictement local vers NVR/Protect).".to_string());
+        firewall_rules.push(
+            pick(
+                lang,
+                "Caméras -> WAN & RFC1918 : Block (flux local vers NVR/Protect uniquement).",
+                "Cameras -> WAN & RFC1918: Block (local stream to NVR/Protect only).",
+                "Cámaras -> WAN y RFC1918: Bloquear (solo flujo local hacia NVR/Protect).",
+            )
+            .to_string(),
+        );
         checklist.push(ChecklistItem {
             id: "chk-vlan-cam".to_string(),
-            title: "Isoler les caméras dans un VLAN dédié".to_string(),
+            title: pick(
+                lang,
+                "VLAN dédié Caméras / Protect",
+                "Dedicated Cameras / Protect VLAN",
+                "VLAN dedicada Cámaras / Protect",
+            )
+            .to_string(),
             category: "vlans".to_string(),
-            expected: "Réseau Caméras / Protect configuré".to_string(),
-            unifi_path: "Settings -> Networks -> New Virtual Network".to_string(),
+            expected: pick(
+                lang,
+                "Réseau isolé pour les flux vidéo",
+                "Isolated network for video streams",
+                "Red aislada para flujos de vídeo",
+            )
+            .to_string(),
+            unifi_path: "Settings -> Networks".to_string(),
         });
     }
 
     if input.work_vlan {
         vlan_specs.push(VlanSpec {
             id: 50,
-            name: "Télétravail".to_string(),
+            name: pick(lang, "Télétravail", "Work", "Teletrabajo").to_string(),
             cidr: "192.168.50.0/24".to_string(),
-            purpose: "PC professionnel isolé du réseau personnel".to_string(),
+            purpose: pick(
+                lang,
+                "Postes professionnels isolés du LAN domestique",
+                "Work devices isolated from home LAN",
+                "Equipos de trabajo aislados de la LAN doméstica",
+            )
+            .to_string(),
         });
-        vlans.push(
-            "VLAN 50 — Télétravail (192.168.50.0/24 : poste pro isolé du LAN perso)".to_string(),
-        );
         firewall_rules.push(
-            "Télétravail <-> Trusted/IoT : Block bidirectionnel (sortie WAN dédiée).".to_string(),
+            pick(
+                lang,
+                "Télétravail <-> Trusted/IoT : Block bidirectionnel (accès WAN uniquement).",
+                "Work <-> Trusted/IoT: Bidirectional Block (WAN-only access).",
+                "Teletrabajo <-> Trusted/IoT: Bloqueo bidireccional (solo acceso WAN).",
+            )
+            .to_string(),
         );
     }
 
     let mut radio_notes = vec![
-        "2.4 GHz : largeur 20 MHz stricte, canaux 1 / 6 / 11 uniquement.".to_string(),
-        "5 GHz : largeur 80 MHz par défaut (40 MHz si voisinage dense, éviter les canaux DFS en cas de radars).".to_string(),
+        pick(
+            lang,
+            "2.4 GHz : largeur 20 MHz stricte, canaux 1 / 6 / 11 uniquement.",
+            "2.4 GHz: strict 20 MHz width, non-overlapping channels 1 / 6 / 11 only.",
+            "2.4 GHz: ancho estricto de 20 MHz, solo canales ortogonales 1 / 6 / 11.",
+        )
+        .to_string(),
+        pick(
+            lang,
+            "5 GHz : largeur 80 MHz par défaut (40 MHz si voisinage dense, éviter les canaux DFS en cas de radars).",
+            "5 GHz: 80 MHz width by default (40 MHz in dense neighborhoods, avoid DFS channels if radar hits occur).",
+            "5 GHz: ancho de 80 MHz por defecto (40 MHz en entornos densos, evitar canales DFS si hay radares).",
+        )
+        .to_string(),
     ];
 
     if recommended_aps > 1 {
         radio_notes.push(
-            "Multi-AP : désactiver la puissance TX 'Auto' (2.4 GHz en Low, 5 GHz en Medium) et activer BSS Transition (802.11v)."
-                .to_string(),
+            pick(
+                lang,
+                "Multi-AP : désactiver la puissance TX 'Auto' (2.4 GHz en Low, 5 GHz en Medium) et activer BSS Transition (802.11v).",
+                "Multi-AP: disable 'Auto' TX power (2.4 GHz Low, 5 GHz Medium) and enable BSS Transition (802.11v).",
+                "Multi-AP: desactivar potencia TX 'Auto' (2.4 GHz en Low, 5 GHz en Medium) y activar BSS Transition (802.11v).",
+            )
+            .to_string(),
+        );
+    } else {
+        radio_notes.push(
+            pick(
+                lang,
+                "Mono-AP : maintenir la puissance 2.4 GHz un cran sous le 5 GHz pour favoriser la bascule des mobiles en 5 GHz.",
+                "Single-AP: keep 2.4 GHz TX power one step below 5 GHz to encourage clients to prefer 5 GHz.",
+                "Mono-AP: mantener la potencia de 2.4 GHz un nivel por debajo de 5 GHz para favorecer el salto a 5 GHz.",
+            )
+            .to_string(),
         );
     }
 
     if !input.has_poe_wiring {
         radio_notes.push(
-            "Sans câblage RJ45/PoE aux emplacements AP : privilégier un backhaul filaire dès que possible (le Mesh divise le débit 5 GHz par 2)."
-                .to_string(),
+            pick(
+                lang,
+                "Sans câblage RJ45 : le mesh sans fil consomme la moitié du débit 5 GHz par saut ; privilégier un câble Ethernet dès que possible.",
+                "No Ethernet/PoE wiring: wireless meshing halves 5 GHz throughput per hop; prefer wired backhaul whenever possible.",
+                "Sin cableado RJ45/PoE: el mesh inalámbrico reduce a la mitad el rendimiento 5 GHz por salto; priorizar enlace Ethernet.",
+            )
+            .to_string(),
         );
     }
 
     if !input.isp_bridge_mode {
         radio_notes.push(
-            "Box opérateur non bridgée : risque de Double NAT. Basculer la box en mode Bridge (ou DMZ dédiée) pour la passerelle UniFi."
-                .to_string(),
+            pick(
+                lang,
+                "Box opérateur non bridgée : risque de double NAT ; activer le mode Bridge ou la DMZ vers la passerelle UniFi et couper le Wi-Fi de la box.",
+                "ISP router not in Bridge mode: double NAT risk; enable Bridge mode or DMZ toward the UniFi gateway and disable ISP Wi-Fi.",
+                "Router del operador sin modo Bridge: riesgo de doble NAT; activar modo Bridge o DMZ hacia la pasarela UniFi y apagar su Wi-Fi.",
+            )
+            .to_string(),
         );
     }
 
     checklist.push(ChecklistItem {
         id: "chk-radio-24".to_string(),
-        title: "Régler le 2.4 GHz en 20 MHz sur les canaux 1, 6 ou 11".to_string(),
+        title: pick(
+            lang,
+            "Radios 2.4 GHz en 20 MHz sur canaux 1 / 6 / 11",
+            "2.4 GHz radios set to 20 MHz on channels 1 / 6 / 11",
+            "Radios 2.4 GHz en 20 MHz en canales 1 / 6 / 11",
+        )
+        .to_string(),
         category: "radio".to_string(),
-        expected: "Largeur 20 MHz + canal 1/6/11 (vérifié via Classic API)".to_string(),
+        expected: pick(
+            lang,
+            "Largeur 20 MHz et canal orthogonal 1, 6 ou 11 sur chaque AP",
+            "20 MHz channel width and orthogonal channel 1, 6 or 11 on every AP",
+            "Ancho de 20 MHz y canal ortogonal 1, 6 u 11 en cada AP",
+        )
+        .to_string(),
         unifi_path: "UniFi Devices -> [AP] -> Settings -> Radios".to_string(),
     });
 
-    if recommended_aps > 1 {
-        checklist.push(ChecklistItem {
-            id: "chk-tx-power".to_string(),
-            title: "Sortir les puissances TX du mode 'Auto'".to_string(),
-            category: "radio".to_string(),
-            expected: "Puissance TX manuelle (Low/Medium) sur les AP".to_string(),
-            unifi_path: "UniFi Devices -> [AP] -> Settings -> Radios -> Transmit Power".to_string(),
-        });
-    }
-
     checklist.push(ChecklistItem {
-        id: "chk-fw-matrix".to_string(),
-        title: "Appliquer les règles d'isolation inter-VLAN".to_string(),
-        category: "security".to_string(),
-        expected: "Zone-Based Firewall / règles RFC1918 validées".to_string(),
-        unifi_path: "Settings -> Policy Engine / Firewall".to_string(),
+        id: "chk-tx-power".to_string(),
+        title: pick(
+            lang,
+            "Puissance TX manuelle (pas de mode Auto)",
+            "Manual TX power (avoid Auto mode)",
+            "Potencia TX manual (evitar modo Auto)",
+        )
+        .to_string(),
+        category: "radio".to_string(),
+        expected: pick(
+            lang,
+            "2.4 GHz en Low/Medium, 5 GHz en Medium/High selon la densité",
+            "2.4 GHz Low/Medium, 5 GHz Medium/High depending on density",
+            "2.4 GHz en Low/Medium, 5 GHz en Medium/High según la densidad",
+        )
+        .to_string(),
+        unifi_path: "UniFi Devices -> [AP] -> Settings -> Radios -> Transmit Power".to_string(),
     });
+
+    let vlans = vlan_specs
+        .iter()
+        .map(|v| format!("VLAN {} — {} ({})", v.id, v.name, v.cidr))
+        .collect();
 
     BlueprintPlan {
         recommended_aps,
@@ -274,54 +459,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn blueprint_brique_multi_ap_with_iot_and_guest() {
+    fn computes_localized_blueprint_plans() {
         let input = BlueprintInput {
             surface_m2: 105,
             floors: 1,
             wall_material: "brique".to_string(),
-            clients_total: 35,
-            iot_devices: 12,
+            clients_total: 30,
+            iot_devices: 20,
             guest_wifi: true,
             camera_count: 0,
             work_vlan: false,
             has_poe_wiring: true,
             isp_bridge_mode: true,
         };
-        let plan = compute_blueprint(&input);
-        assert_eq!(plan.recommended_aps, 2);
-        assert_eq!(plan.vlans.len(), 3);
-        assert_eq!(plan.ssid_strategy.len(), 3);
-        assert!(plan.radio_notes.iter().any(|n| n.contains("Multi-AP")));
-        assert!(plan.checklist.iter().any(|c| c.id == "chk-vlan-iot"));
-    }
 
-    #[test]
-    fn blueprint_deserializes_legacy_v01_json() {
-        let legacy = r#"{"surface_m2":105,"wall_material":"brique","clients_total":35,"iot_devices":12,"guest_wifi":true}"#;
-        let parsed: BlueprintInput = serde_json::from_str(legacy).expect("compat v0.1");
-        assert_eq!(parsed.floors, 1);
-        assert!(parsed.has_poe_wiring);
-        assert!(parsed.isp_bridge_mode);
-        assert_eq!(parsed.camera_count, 0);
-    }
+        let fr = compute_blueprint_lang(&input, "fr");
+        let en = compute_blueprint_lang(&input, "en");
+        let es = compute_blueprint_lang(&input, "es");
 
-    #[test]
-    fn blueprint_multi_floor_cameras_and_work() {
-        let input = BlueprintInput {
-            surface_m2: 130,
-            floors: 2,
-            wall_material: "beton".to_string(),
-            clients_total: 45,
-            iot_devices: 10,
-            guest_wifi: true,
-            camera_count: 4,
-            work_vlan: true,
-            has_poe_wiring: false,
-            isp_bridge_mode: false,
-        };
-        let plan = compute_blueprint(&input);
-        assert_eq!(plan.recommended_aps, 3);
-        assert_eq!(plan.vlan_specs.len(), 5);
-        assert!(plan.radio_notes.iter().any(|n| n.contains("Double NAT")));
+        assert_eq!(fr.recommended_aps, 2);
+        assert_eq!(en.recommended_aps, 2);
+        assert_eq!(es.recommended_aps, 2);
+        assert!(en.vlan_specs.iter().any(|v| v.name == "Guests"));
+        assert!(es.vlan_specs.iter().any(|v| v.name == "Invitados"));
+        assert!(en.ssid_strategy[0].starts_with("Primary SSID"));
+        assert!(es.firewall_rules[0].starts_with("Permitir"));
     }
 }

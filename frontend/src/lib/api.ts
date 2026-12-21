@@ -1,3 +1,4 @@
+import type { Locale } from './i18n.svelte';
 import type {
   AnalyticsReport,
   AuditEnvelope,
@@ -34,9 +35,12 @@ export async function fetchSites(): Promise<{
   return getJson('/api/sites');
 }
 
-export function fetchAudit(siteId?: string): Promise<AuditEnvelope> {
-  const q = siteId ? `?site=${encodeURIComponent(siteId)}` : '';
-  return getJson<AuditEnvelope>(`/api/audit${q}`);
+export function fetchAudit(siteId?: string, lang?: Locale): Promise<AuditEnvelope> {
+  const params = new URLSearchParams();
+  if (siteId) params.set('site', siteId);
+  if (lang) params.set('lang', lang);
+  const qs = params.toString();
+  return getJson<AuditEnvelope>(`/api/audit${qs ? `?${qs}` : ''}`);
 }
 
 export function fetchAnalytics(siteName?: string): Promise<AnalyticsReport> {
@@ -55,12 +59,14 @@ export function fetchEvents(siteName?: string): Promise<EventsResponse> {
   return getJson<EventsResponse>(`/api/events${q}`);
 }
 
-export function fetchLatestBlueprint(): Promise<LatestBlueprintResponse> {
-  return getJson<LatestBlueprintResponse>('/api/blueprint/latest');
+export function fetchLatestBlueprint(lang?: Locale): Promise<LatestBlueprintResponse> {
+  const q = lang ? `?lang=${encodeURIComponent(lang)}` : '';
+  return getJson<LatestBlueprintResponse>(`/api/blueprint/latest${q}`);
 }
 
-export async function saveBlueprint(input: BlueprintInput): Promise<BlueprintPlan> {
-  const res = await fetch('/api/blueprint', {
+export async function saveBlueprint(input: BlueprintInput, lang?: Locale): Promise<BlueprintPlan> {
+  const q = lang ? `?lang=${encodeURIComponent(lang)}` : '';
+  const res = await fetch(`/api/blueprint${q}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),

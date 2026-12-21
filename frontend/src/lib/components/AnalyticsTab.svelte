@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { t } from '../i18n.svelte';
+  import { t, tMetric, tStatus } from '../i18n.svelte';
   import type { AnalyticsReport, HistoryPoint } from '../types';
   import Sparkline from './Sparkline.svelte';
 
@@ -45,8 +45,8 @@
       {#each analytics.baselines as b (b.metric)}
         <div class="kpi">
           <div class="kpi-label">
-            <span>{b.label}</span>
-            <span class="badge {b.status}">{b.status}</span>
+            <span>{tMetric(b.metric, b.label)}</span>
+            <span class="badge {b.status}">{tStatus(b.status)}</span>
           </div>
           <div class="kpi-val">{b.latest !== null ? `${b.latest}${b.unit}` : '--'}</div>
           <div class="sub">
@@ -62,7 +62,7 @@
         {#each analytics.anomalies as an (an.metric)}
           <div class="item-card {an.severity}">
             <div class="item-head">
-              <span>{t('analytics.anomalyTitle', { metric: an.metric })}</span>
+              <span>{t('analytics.anomalyTitle', { metric: tMetric(an.metric, an.metric) })}</span>
               <span class="badge anomaly">Z={an.z_score}</span>
             </div>
             <div class="sub" style="margin-top: 0.25rem;">{an.message}</div>
@@ -117,7 +117,7 @@
           <div class="item-card {c.verdict}">
             <div class="item-head">
               <span>{c.created_at} UTC — {c.change_summary}</span>
-              <span class="badge {c.verdict}">{c.verdict} ({c.samples_after} pts)</span>
+              <span class="badge {c.verdict}">{tStatus(c.verdict)} ({c.samples_after} pts)</span>
             </div>
             <div class="sub" style="margin-top: 0.25rem;">
               {t('analytics.colScore')} : {c.score_before} → {c.score_after ?? '...'}

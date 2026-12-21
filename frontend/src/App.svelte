@@ -16,7 +16,7 @@
     testNotify,
     unmuteFinding,
   } from './lib/api';
-  import { getLocale, initLocale, LOCALES, setLocale, t } from './lib/i18n.svelte';
+  import { getLocale, initLocale, LOCALES, setLocale, t, type Locale } from './lib/i18n.svelte';
   import type {
     AnalyticsReport,
     AuditEnvelope,
@@ -98,6 +98,22 @@
     }
   }
 
+  async function handleLocaleChange(loc: Locale) {
+    if (getLocale() === loc) return;
+    setLocale(loc);
+    if (!authenticated) return;
+    try {
+      const bpRes = await fetchLatestBlueprint(loc);
+      if (bpRes.found && bpRes.input && bpRes.plan) {
+        bpInput = bpRes.input;
+        bpPlan = bpRes.plan;
+      }
+    } catch {
+      // ignore blueprint refresh error
+    }
+    await refreshAll();
+  }
+
   function toggleTheme() {
     applyTheme(theme === 'dark' ? 'light' : 'dark');
   }
@@ -111,7 +127,7 @@
 
   async function bootstrapApp() {
     try {
-      const [siteRes, bpRes] = await Promise.all([fetchSites(), fetchLatestBlueprint()]);
+      const [siteRes, bpRes] = await Promise.all([fetchSites(), fetchLatestBlueprint(getLocale())]);
       sites = siteRes.sites ?? [];
       if (sites.length > 0) {
         selectedSiteId = sites[0].id;
@@ -150,7 +166,7 @@
     try {
       const [h, env] = await Promise.all([
         fetchHealth(),
-        fetchAudit(selectedSiteId || undefined),
+        fetchAudit(selectedSiteId || undefined, getLocale()),
       ]);
       health = h;
       auditData = env;
@@ -211,7 +227,7 @@
   async function handleSaveBlueprint(input: BlueprintInput) {
     savingBlueprint = true;
     try {
-      bpPlan = await saveBlueprint(input);
+      bpPlan = await saveBlueprint(input, getLocale());
       bpInput = input;
       notifyToast(t('toast.bpSaved'));
       await refreshAll();
@@ -361,7 +377,7 @@
             <button
               type="button"
               class={['lang-btn', { active: getLocale() === loc }]}
-              onclick={() => setLocale(loc)}
+              onclick={() => handleLocaleChange(loc)}
             >
               {loc.toUpperCase()}
             </button>

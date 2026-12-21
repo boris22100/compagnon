@@ -30,8 +30,8 @@ use tokio::sync::Mutex;
 use tracing::{info, warn};
 
 use crate::analytics::compute_analytics;
-use crate::audit::run_audit;
-use crate::blueprint::{compute_blueprint, BlueprintInput, BlueprintPlan};
+use crate::audit::{run_audit, run_audit_lang};
+use crate::blueprint::{compute_blueprint_lang, BlueprintInput, BlueprintPlan};
 use crate::db::Db;
 use crate::export::{normalize_lang, render_markdown_report};
 use crate::http_security::HttpSecurityConfig;
@@ -53,6 +53,12 @@ struct AppState {
 #[derive(Debug, Deserialize, Default)]
 struct SiteQuery {
     site: Option<String>,
+    lang: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct LangQuery {
+    lang: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -419,10 +425,14 @@ async fn live_audit(
 
     match state.unifi.fetch_snapshot(q.site.as_deref()).await {
         Ok(snapshot) => {
-            let bp = state.db.latest_blueprint();
+            let lang = normalize_lang(q.lang.as_deref());
+            let bp = state.db.latest_blueprint().map(|(inp, _)| {
+                let plan = compute_blueprint_lang(&inp, lang);
+                (inp, plan)
+            });
             let mutes = state.db.active_mutes_map(&snapshot.site_name);
             let recent_retries = state.db.recent_tx_retries(&snapshot.site_name, 2);
-            let report = run_audit(&snapshot, bp.as_ref(), &mutes, &recent_retries);
+            let report = run_audit_lang(&snapshot, bp.as_ref(), &mutes, &recent_retries, lang);
             state
                 .db
                 .save_audit_snapshot(&report, can_track_config_changes(&snapshot));
@@ -544,10 +554,14 @@ async fn export_report(
         }
     };
 
-    let bp = state.db.latest_blueprint();
+    let lang = normalize_lang(q.lang.as_deref());
+    let bp = state.db.latest_blueprint().map(|(inp, _)| {
+        let plan = compute_blueprint_lang(&inp, lang);
+        (inp, plan)
+    });
     let mutes = state.db.active_mutes_map(&snapshot.site_name);
     let recent_retries = state.db.recent_tx_retries(&snapshot.site_name, 2);
-    let audit = run_audit(&snapshot, bp.as_ref(), &mutes, &recent_retries);
+    let audit = run_audit_lang(&snapshot, bp.as_ref(), &mutes, &recent_retries, lang);
     let hist = state.db.snapshots_last_days_asc(7, Some(&audit.site_name));
     let changes = state.db.recent_config_changes(10, Some(&audit.site_name));
     let analytics = compute_analytics(&hist, &changes);
@@ -588,7 +602,6 @@ async fn export_report(
         );
     }
 
-    let lang = normalize_lang(q.lang.as_deref());
     let md = render_markdown_report(&audit, bp.as_ref(), &analytics, &events, lang);
     (
         StatusCode::OK,
@@ -638,19 +651,28 @@ async fn test_notify(State(state): State<AppState>) -> (StatusCode, Json<Value>)
 
 async fn create_blueprint(
     State(state): State<AppState>,
+    Query(q): Query<LangQuery>,
     Json(input): Json<BlueprintInput>,
 ) -> (StatusCode, Json<BlueprintPlan>) {
-    let plan = compute_blueprint(&input);
+    let lang = normalize_lang(q.lang.as_deref());
+    let plan = compute_blueprint_lang(&input, lang);
     state.db.save_blueprint(&input, &plan);
     (StatusCode::OK, Json(plan))
 }
 
-async fn latest_blueprint(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
+async fn latest_blueprint(
+    State(state): State<AppState>,
+    Query(q): Query<LangQuery>,
+) -> (StatusCode, Json<Value>) {
+    let lang = normalize_lang(q.lang.as_deref());
     match state.db.latest_blueprint() {
-        Some((input, plan)) => (
-            StatusCode::OK,
-            Json(json!({ "found": true, "input": input, "plan": plan })),
-        ),
+        Some((input, _)) => {
+            let plan = compute_blueprint_lang(&input, lang);
+            (
+                StatusCode::OK,
+                Json(json!({ "found": true, "input": input, "plan": plan })),
+            )
+        }
         None => (StatusCode::OK, Json(json!({ "found": false }))),
     }
 }
