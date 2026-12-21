@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{json, Value};
 use tokio::sync::Mutex;
 use tracing::{info, warn};
 
@@ -56,6 +56,65 @@ fn severity_label(rank: u8) -> &'static str {
     }
 }
 
+fn is_discord_webhook_url(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    lower.contains("discord.com/api/webhooks/") || lower.contains("discordapp.com/api/webhooks/")
+}
+
+fn build_discord_payload(full_title: &str, severity: &str, message: &str) -> Value {
+    let color: u32 = match severity {
+        "critical" => 0xef4444,
+        "warning" => 0xf59e0b,
+        _ => 0x38bdf8,
+    };
+    json!({
+        "username": "Compagnon UniFi",
+        "embeds": [{
+            "title": full_title,
+            "description": message,
+            "color": color,
+            "footer": { "text": format!("Sévérité : {} • Mode lecture seule", severity) }
+        }]
+    })
+}
+
+fn build_generic_webhook_payload(
+    dedup_key: &str,
+    site_name: &str,
+    severity: &str,
+    full_title: &str,
+    title: &str,
+    message: &str,
+) -> Value {
+    json!({
+        "username": "Compagnon UniFi",
+        "text": format!("**{}**\n{}", full_title, message),
+        "source": "compagnon-unifi",
+        "site": site_name,
+        "severity": severity,
+        "key": dedup_key,
+        "title": title,
+        "message": message
+    })
+}
+
+async fn format_http_error(channel: &str, resp: reqwest::Response) -> String {
+    let status = resp.status().as_u16();
+    let body = resp.text().await.unwrap_or_default();
+    let clean: String = body
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(200)
+        .collect();
+    if clean.is_empty() {
+        format!("{} HTTP {}", channel, status)
+    } else {
+        format!("{} HTTP {}: {}", channel, status, clean)
+    }
+}
+
 impl Notifier {
     pub fn from_env() -> Self {
         let env_opt = |k: &str| {
@@ -78,7 +137,7 @@ impl Notifier {
         let min_severity = env_opt("ALERT_MIN_SEVERITY")
             .map(|s| severity_rank(&s))
             .filter(|&r| r > 0)
-            .unwrap_or(2); // warning par défaut
+            .unwrap_or(2);
 
         let cooldown_secs = std::env::var("ALERT_COOLDOWN_SECS")
             .ok()
@@ -161,23 +220,10 @@ impl Notifier {
         let full_title = format!("[Compagnon UniFi • {}] {}", site_name, title);
 
         if let Some(ref url) = self.discord_url {
-            let color: u32 = match severity {
-                "critical" => 0xef4444,
-                "warning" => 0xf59e0b,
-                _ => 0x38bdf8,
-            };
-            let payload = json!({
-                "username": "Compagnon UniFi",
-                "embeds": [{
-                    "title": full_title,
-                    "description": message,
-                    "color": color,
-                    "footer": { "text": format!("Sévérité : {} • Mode lecture seule", severity) }
-                }]
-            });
+            let payload = build_discord_payload(&full_title, severity, message);
             match self.http.post(url).json(&payload).send().await {
                 Ok(r) if r.status().is_success() => delivered.push("discord".to_string()),
-                Ok(r) => errors.push(format!("discord HTTP {}", r.status().as_u16())),
+                Ok(r) => errors.push(format_http_error("discord", r).await),
                 Err(e) => errors.push(format!("discord: {}", e)),
             }
         }
@@ -200,7 +246,7 @@ impl Notifier {
             }
             match req.send().await {
                 Ok(r) if r.status().is_success() => delivered.push("ntfy".to_string()),
-                Ok(r) => errors.push(format!("ntfy HTTP {}", r.status().as_u16())),
+                Ok(r) => errors.push(format_http_error("ntfy", r).await),
                 Err(e) => errors.push(format!("ntfy: {}", e)),
             }
         }
@@ -226,23 +272,27 @@ impl Notifier {
                 .await
             {
                 Ok(r) if r.status().is_success() => delivered.push("gotify".to_string()),
-                Ok(r) => errors.push(format!("gotify HTTP {}", r.status().as_u16())),
+                Ok(r) => errors.push(format_http_error("gotify", r).await),
                 Err(e) => errors.push(format!("gotify: {}", e)),
             }
         }
 
         if let Some(ref url) = self.webhook_url {
-            let payload = json!({
-                "source": "compagnon-unifi",
-                "site": site_name,
-                "severity": severity,
-                "key": dedup_key,
-                "title": title,
-                "message": message
-            });
+            let payload = if is_discord_webhook_url(url) {
+                build_discord_payload(&full_title, severity, message)
+            } else {
+                build_generic_webhook_payload(
+                    dedup_key,
+                    site_name,
+                    severity,
+                    &full_title,
+                    title,
+                    message,
+                )
+            };
             match self.http.post(url).json(&payload).send().await {
                 Ok(r) if r.status().is_success() => delivered.push("webhook".to_string()),
-                Ok(r) => errors.push(format!("webhook HTTP {}", r.status().as_u16())),
+                Ok(r) => errors.push(format_http_error("webhook", r).await),
                 Err(e) => errors.push(format!("webhook: {}", e)),
             }
         }
@@ -282,13 +332,31 @@ mod tests {
             last_sent: Arc::new(Mutex::new(HashMap::new())),
         };
 
-        // "info" est filtré sous "warning"
         assert!(!notifier.should_dispatch("k1", "info", false).await);
-        // Premier "warning" passe
         assert!(notifier.should_dispatch("k1", "warning", false).await);
-        // Second dans la fenêtre cooldown est bloqué
         assert!(!notifier.should_dispatch("k1", "warning", false).await);
-        // Une autre clé passe
         assert!(notifier.should_dispatch("k2", "critical", false).await);
+    }
+
+    #[test]
+    fn webhook_helpers_handle_discord_and_chat_payloads() {
+        assert!(is_discord_webhook_url(
+            "https://discord.com/api/webhooks/12345/abcdef"
+        ));
+        assert!(!is_discord_webhook_url(
+            "https://chat.example.tld/hooks/xyz"
+        ));
+
+        let payload = build_generic_webhook_payload(
+            "k1",
+            "Default",
+            "warning",
+            "[Compagnon UniFi • Default] Test",
+            "Test",
+            "Détail alerte",
+        );
+        assert!(payload.get("text").and_then(Value::as_str).is_some());
+        assert_eq!(payload["site"], "Default");
+        assert_eq!(payload["severity"], "warning");
     }
 }

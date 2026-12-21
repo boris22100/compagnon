@@ -72,7 +72,7 @@ docker compose pull && docker compose up -d
 | `NOTIFY_NTFY_TOKEN` | *(vide)* | Jeton Bearer optionnel pour ntfy |
 | `NOTIFY_GOTIFY_URL` | *(vide)* | URL de base Gotify (ex. `https://gotify.example.tld`) |
 | `NOTIFY_GOTIFY_TOKEN` | *(vide)* | Token d'application Gotify |
-| `NOTIFY_WEBHOOK_URL` | *(vide)* | URL de webhook JSON générique |
+| `NOTIFY_WEBHOOK_URL` | *(vide)* | Webhook JSON générique (compatible Mattermost/Slack/Rocket.Chat via `text`, auto-détection Discord) |
 | `NOTIFY_INSECURE_TLS` | `false` | Autorise un certificat auto-signé sur les webhooks locaux |
 | `RUST_LOG` | `compagnon=info` | Niveau de logs (`info`, `debug`, `warn`) |
 

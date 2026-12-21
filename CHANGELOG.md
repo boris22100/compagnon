@@ -5,6 +5,12 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le ve
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-21
+
+### Fixed
+- Compatibilité étendue de `NOTIFY_WEBHOOK_URL` : ajout du champ `text` (Mattermost, Slack, Rocket.Chat) et détection automatique des URLs de webhooks Discord pour éviter les erreurs `HTTP 400`.
+- Inclusion du corps de réponse HTTP (tronqué à 200 caractères) dans les logs d'erreur de notification et dans `POST /api/notify/test` pour diagnostiquer instantanément un rejet distant.
+
 ## [0.4.0] - 2026-12-20
 
 ### Added
@@ -34,7 +40,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le ve
 ### Added
 - Socle backend Rust (`axum`, `tokio`, `reqwest`/`rustls`, `rusqlite` WAL), entonnoir v0.1 et workflows CI/sécurité.
 
-[Unreleased]: https://github.com/boris22100/compagnon/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/boris22100/compagnon/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/boris22100/compagnon/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/boris22100/compagnon/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/boris22100/compagnon/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/boris22100/compagnon/compare/v0.1.0...v0.2.0
