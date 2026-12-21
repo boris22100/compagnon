@@ -118,11 +118,12 @@ export function fetchAuthStatus(): Promise<AuthStatusResponse> {
 export async function loginUser(
   username: string,
   password: string,
+  rememberMe: boolean,
 ): Promise<{ ok: boolean; username?: string }> {
   const res = await fetch('/api/auth/login', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username, password }),
+    body: JSON.stringify({ username, password, remember_me: rememberMe }),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {

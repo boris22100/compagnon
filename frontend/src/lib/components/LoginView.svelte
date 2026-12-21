@@ -2,13 +2,14 @@
   interface Props {
     theme: 'dark' | 'light';
     onToggleTheme: () => void;
-    onLogin: (username: string, password: string) => Promise<void>;
+    onLogin: (username: string, password: string, rememberMe: boolean) => Promise<void>;
   }
 
   let { theme, onToggleTheme, onLogin }: Props = $props();
 
   let username = $state('admin');
   let password = $state('');
+  let rememberMe = $state(true);
   let submitting = $state(false);
   let errorMsg = $state<string | null>(null);
 
@@ -17,7 +18,7 @@
     errorMsg = null;
     submitting = true;
     try {
-      await onLogin(username.trim(), password);
+      await onLogin(username.trim(), password, rememberMe);
       password = '';
     } catch (err) {
       errorMsg = err instanceof Error ? err.message : 'Échec de connexion';
@@ -72,14 +73,15 @@
         />
       </label>
 
+      <label class="remember-row">
+        <input type="checkbox" bind:checked={rememberMe} />
+        <span>Conserver la session active (30 jours)</span>
+      </label>
+
       <button type="submit" class="btn" disabled={submitting} style="width: 100%; padding: 0.65rem;">
         {submitting ? 'Vérification...' : 'Se connecter'}
       </button>
     </form>
-
-    <div class="sub login-foot">
-      Session cookie HttpOnly • Protection anti brute-force active
-    </div>
   </section>
 </div>
 
@@ -131,9 +133,16 @@
     font-size: 0.84rem;
     font-weight: 500;
   }
-  .login-foot {
-    margin-top: 1.1rem;
-    text-align: center;
-    font-size: 0.77rem;
+  .login-form label.remember-row {
+    flex-direction: row;
+    align-items: center;
+    gap: 0.5rem;
+    font-weight: 400;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .remember-row input {
+    width: auto;
+    margin: 0;
   }
 </style>

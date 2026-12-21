@@ -540,7 +540,13 @@ impl UnifiClient {
             }
         };
 
-        let raw_stas = sta_res.unwrap_or_default();
+        let raw_stas = match sta_res {
+            Ok(v) => v,
+            Err(err) => {
+                warn!("Classic stat/sta en erreur : {}", err);
+                Vec::new()
+            }
+        };
         let raw_rogues = rogue_res.unwrap_or_default();
         let raw_settings = setting_res.unwrap_or_default();
         let raw_pfs = pf_res.unwrap_or_default();
@@ -671,7 +677,16 @@ impl UnifiClient {
             .iter()
             .map(|raw| {
                 let mut c = parse_client(raw);
-                if let Some(meta) = sta_map.get(&c.mac.to_ascii_lowercase()) {
+                let norm = normalize_mac(&c.mac);
+                let matched = (!norm.is_empty())
+                    .then(|| sta_map.get(&norm))
+                    .flatten()
+                    .or_else(|| {
+                        (!c.ip.is_empty())
+                            .then(|| sta_map.get(&format!("ip:{}", c.ip)))
+                            .flatten()
+                    });
+                if let Some(meta) = matched {
                     c.signal_dbm = meta.signal_dbm;
                     c.essid = meta.essid.clone();
                     c.band = meta.band.clone();
@@ -1182,6 +1197,13 @@ fn extract_cookie_header(headers: &HeaderMap) -> Option<String> {
     }
 }
 
+fn normalize_mac(mac: &str) -> String {
+    mac.chars()
+        .filter(|c| c.is_ascii_hexdigit())
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
 fn str_field(v: &Value, keys: &[&str]) -> Option<String> {
     for k in keys {
         if let Some(s) = v.get(*k).and_then(Value::as_str) {
@@ -1309,44 +1331,63 @@ fn parse_classic_stas(
         let network = str_field(sta, &["network"]);
         let is_wired = sta.get("is_wired").and_then(Value::as_bool) == Some(true);
 
+        let ip = str_field(sta, &["ip", "last_ip"]).unwrap_or_default();
+        let norm_mac = normalize_mac(&mac);
+
         if is_wired {
-            if !mac.is_empty() {
-                sta_map.insert(
-                    mac.to_ascii_lowercase(),
-                    StaRadioMeta {
-                        signal_dbm: None,
-                        essid: None,
-                        band: None,
-                        ap_mac: None,
-                        satisfaction: None,
-                        oui,
-                        network,
-                    },
-                );
+            let meta = StaRadioMeta {
+                signal_dbm: None,
+                essid: None,
+                band: None,
+                ap_mac: None,
+                satisfaction: None,
+                oui,
+                network,
+            };
+            if !norm_mac.is_empty() {
+                sta_map.insert(norm_mac, meta.clone());
+            }
+            if !ip.is_empty() {
+                sta_map.insert(format!("ip:{}", ip), meta);
             }
             continue;
         }
         wireless_count += 1;
 
-        let signal = val_to_i32(sta.get("signal")).filter(|&s| s < 0 && s > -110);
-        let essid = str_field(sta, &["essid"]);
-        let band = str_field(sta, &["radio"]).map(|r| map_band(&r));
+        let signal = val_to_i32(sta.get("signal"))
+            .filter(|&s| s < 0 && s > -110)
+            .or_else(|| val_to_i32(sta.get("rssi")).map(|r| if r > 0 { r - 95 } else { r }))
+            .filter(|&s| s < 0 && s > -110);
+        let essid = str_field(sta, &["essid", "ssid"]);
+        let channel = val_to_u32(sta.get("channel"));
+        let band = str_field(sta, &["radio", "radio_proto"])
+            .map(|r| map_band(&r))
+            .or_else(|| {
+                channel.map(|ch| {
+                    if ch <= 14 {
+                        "2.4 GHz".to_string()
+                    } else {
+                        "5 GHz".to_string()
+                    }
+                })
+            });
         let ap_mac = str_field(sta, &["ap_mac"]);
         let satisfaction = val_to_u32(sta.get("satisfaction"));
 
-        if !mac.is_empty() {
-            sta_map.insert(
-                mac.to_ascii_lowercase(),
-                StaRadioMeta {
-                    signal_dbm: signal,
-                    essid: essid.clone(),
-                    band: band.clone(),
-                    ap_mac: ap_mac.clone(),
-                    satisfaction,
-                    oui,
-                    network,
-                },
-            );
+        let meta = StaRadioMeta {
+            signal_dbm: signal,
+            essid: essid.clone(),
+            band: band.clone(),
+            ap_mac: ap_mac.clone(),
+            satisfaction,
+            oui,
+            network,
+        };
+        if !norm_mac.is_empty() {
+            sta_map.insert(norm_mac, meta.clone());
+        }
+        if !ip.is_empty() {
+            sta_map.insert(format!("ip:{}", ip), meta);
         }
 
         if let Some(sig) = signal {

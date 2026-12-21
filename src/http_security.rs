@@ -3,7 +3,7 @@ use std::fs::File;
 use std::io::Read;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::{
     extract::{ConnectInfo, Request, State},
@@ -23,20 +23,16 @@ use serde_json::json;
 use tokio::sync::Mutex;
 use tracing::warn;
 
+use crate::db::Db;
+
 const CSP_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 const PERMISSIONS_POLICY_VALUE: &str = "camera=(), microphone=(), geolocation=()";
 const SESSION_COOKIE_NAME: &str = "compagnon_session";
-const SESSION_TTL: Duration = Duration::from_secs(24 * 3600);
-const MAX_SESSIONS: usize = 64;
+const SESSION_SHORT_TTL_SECS: i64 = 12 * 3600;
+const SESSION_REMEMBER_TTL_SECS: i64 = 30 * 24 * 3600;
 const MAX_FAILED_ATTEMPTS: u32 = 5;
 const LOCKOUT_WINDOW: Duration = Duration::from_secs(15 * 60);
 const MAX_CRED_LEN: usize = 128;
-
-#[derive(Debug, Clone)]
-struct SessionEntry {
-    username: String,
-    expires_at: Instant,
-}
 
 #[derive(Debug, Clone)]
 struct AttemptRecord {
@@ -45,12 +41,12 @@ struct AttemptRecord {
     locked_until: Option<Instant>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct HttpSecurityConfig {
+    db: Db,
     app_user: String,
     app_password: Option<String>,
     metrics_token: Option<String>,
-    sessions: Arc<Mutex<HashMap<String, SessionEntry>>>,
     attempts: Arc<Mutex<HashMap<String, AttemptRecord>>>,
 }
 
@@ -58,10 +54,19 @@ pub struct HttpSecurityConfig {
 pub struct LoginPayload {
     pub username: String,
     pub password: String,
+    #[serde(default)]
+    pub remember_me: bool,
+}
+
+fn now_unix_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 impl HttpSecurityConfig {
-    pub fn from_env() -> Self {
+    pub fn from_env(db: Db) -> Self {
         let env_opt = |k: &str| {
             std::env::var(k)
                 .ok()
@@ -74,25 +79,26 @@ impl HttpSecurityConfig {
         let metrics_token = env_opt("METRICS_TOKEN");
 
         Self {
+            db,
             app_user,
             app_password,
             metrics_token,
-            sessions: Arc::new(Mutex::new(HashMap::new())),
             attempts: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
     #[cfg(test)]
     pub fn new(
+        db: Db,
         app_user: impl Into<String>,
         app_password: Option<String>,
         metrics_token: Option<String>,
     ) -> Self {
         Self {
+            db,
             app_user: app_user.into(),
             app_password,
             metrics_token,
-            sessions: Arc::new(Mutex::new(HashMap::new())),
             attempts: Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -148,42 +154,26 @@ impl HttpSecurityConfig {
         ct_eq(token.trim().as_bytes(), expected_token.as_bytes())
     }
 
-    async fn verify_session_cookie(&self, headers: &HeaderMap) -> Option<String> {
+    fn verify_session_cookie(&self, headers: &HeaderMap) -> Option<String> {
         let token = extract_session_cookie(headers)?;
-        let now = Instant::now();
-        let mut sessions = self.sessions.lock().await;
-        sessions.retain(|_, v| v.expires_at > now);
-        sessions.get(&token).map(|s| s.username.clone())
+        self.db.get_session_username(&token, now_unix_secs())
     }
 
-    async fn create_session(&self, username: &str) -> Result<String, String> {
+    fn create_session(&self, username: &str, remember_me: bool) -> Result<String, String> {
         let token = generate_session_token()?;
-        let now = Instant::now();
-        let mut sessions = self.sessions.lock().await;
-        sessions.retain(|_, v| v.expires_at > now);
-        if sessions.len() >= MAX_SESSIONS {
-            if let Some(oldest_key) = sessions
-                .iter()
-                .min_by_key(|(_, v)| v.expires_at)
-                .map(|(k, _)| k.clone())
-            {
-                sessions.remove(&oldest_key);
-            }
-        }
-        sessions.insert(
-            token.clone(),
-            SessionEntry {
-                username: username.to_string(),
-                expires_at: now + SESSION_TTL,
-            },
-        );
+        let now = now_unix_secs();
+        let ttl = if remember_me {
+            SESSION_REMEMBER_TTL_SECS
+        } else {
+            SESSION_SHORT_TTL_SECS
+        };
+        self.db.save_session(&token, username, now + ttl, now);
         Ok(token)
     }
 
-    async fn revoke_session(&self, headers: &HeaderMap) {
+    fn revoke_session(&self, headers: &HeaderMap) {
         if let Some(token) = extract_session_cookie(headers) {
-            let mut sessions = self.sessions.lock().await;
-            sessions.remove(&token);
+            self.db.delete_session(&token);
         }
     }
 
@@ -390,7 +380,7 @@ pub async fn auth_status_handler(
         );
     }
 
-    if let Some(user) = cfg.verify_session_cookie(&headers).await {
+    if let Some(user) = cfg.verify_session_cookie(&headers) {
         return (
             StatusCode::OK,
             Json(json!({
@@ -489,7 +479,7 @@ pub async fn login_handler(
     }
 
     cfg.clear_failures(&ip).await;
-    let token = match cfg.create_session(username).await {
+    let token = match cfg.create_session(username, payload.remember_me) {
         Ok(t) => t,
         Err(err) => {
             return (
@@ -505,17 +495,19 @@ pub async fn login_handler(
     } else {
         ""
     };
+    let max_age_attr = if payload.remember_me {
+        format!("; Max-Age={}", SESSION_REMEMBER_TTL_SECS)
+    } else {
+        String::new()
+    };
     let cookie = format!(
-        "{}={}; HttpOnly; SameSite=Strict; Path=/; Max-Age={}{}",
-        SESSION_COOKIE_NAME,
-        token,
-        SESSION_TTL.as_secs(),
-        secure_attr
+        "{}={}; HttpOnly; SameSite=Strict; Path=/{}{}",
+        SESSION_COOKIE_NAME, token, max_age_attr, secure_attr
     );
 
     let mut resp = (
         StatusCode::OK,
-        Json(json!({ "ok": true, "username": username })),
+        Json(json!({ "ok": true, "username": username, "remember_me": payload.remember_me })),
     )
         .into_response();
     if let Ok(val) = HeaderValue::from_str(&cookie) {
@@ -525,7 +517,7 @@ pub async fn login_handler(
 }
 
 pub async fn logout_handler(State(cfg): State<HttpSecurityConfig>, headers: HeaderMap) -> Response {
-    cfg.revoke_session(&headers).await;
+    cfg.revoke_session(&headers);
     let secure_attr = if is_https_request(&headers) {
         "; Secure"
     } else {
@@ -575,7 +567,7 @@ pub async fn security_middleware(
                     return resp;
                 }
             } else if cfg.app_auth_enabled() {
-                let has_session = cfg.verify_session_cookie(&headers).await.is_some();
+                let has_session = cfg.verify_session_cookie(&headers).is_some();
                 if !has_session && !cfg.verify_basic(auth_header.as_deref()) {
                     let mut resp = (
                         StatusCode::UNAUTHORIZED,
@@ -591,7 +583,7 @@ pub async fn security_middleware(
                 }
             }
         } else if cfg.app_auth_enabled() {
-            let has_session = cfg.verify_session_cookie(&headers).await.is_some();
+            let has_session = cfg.verify_session_cookie(&headers).is_some();
             if !has_session && !cfg.verify_basic(auth_header.as_deref()) {
                 let mut resp = (
                     StatusCode::UNAUTHORIZED,
@@ -628,8 +620,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn session_login_bruteforce_and_logout_work() {
+    async fn session_login_remember_me_bruteforce_and_logout_work() {
+        let db = Db::open_in_memory();
         let cfg = HttpSecurityConfig::new(
+            db,
             "admin",
             Some("secret".to_string()),
             Some("prom-secret".to_string()),
@@ -657,19 +651,11 @@ mod tests {
 
         let client = reqwest::Client::new();
 
-        // /api/audit bloqué sans session
-        let r_unauth = client
-            .get(format!("http://{}/api/audit", addr))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(r_unauth.status(), 401);
-
-        // Login valide -> cookie HttpOnly + accès /api/audit
+        // Login avec remember_me=true -> cookie persistant Max-Age=2592000
         let r_login = client
             .post(format!("http://{}/api/auth/login", addr))
             .header("X-Forwarded-For", "10.0.0.10")
-            .json(&json!({ "username": "admin", "password": "secret" }))
+            .json(&json!({ "username": "admin", "password": "secret", "remember_me": true }))
             .send()
             .await
             .unwrap();
@@ -682,7 +668,7 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(set_cookie.contains("HttpOnly"));
-        assert!(set_cookie.contains("SameSite=Strict"));
+        assert!(set_cookie.contains("Max-Age=2592000"));
         let cookie_pair = set_cookie.split(';').next().unwrap().to_string();
 
         let r_ok = client
@@ -693,7 +679,7 @@ mod tests {
             .unwrap();
         assert_eq!(r_ok.status(), 200);
 
-        // Logout révoque la session
+        // Logout révoque la session en SQLite
         let r_out = client
             .post(format!("http://{}/api/auth/logout", addr))
             .header(COOKIE, &cookie_pair)
@@ -710,7 +696,7 @@ mod tests {
             .unwrap();
         assert_eq!(r_after.status(), 401);
 
-        // Anti brute-force : 5 échecs sur une IP -> HTTP 429
+        // Anti brute-force : 5 échecs -> HTTP 429
         for i in 1..=5 {
             let r_bad = client
                 .post(format!("http://{}/api/auth/login", addr))

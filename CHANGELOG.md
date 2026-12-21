@@ -5,6 +5,17 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le ve
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-12-21
+
+### Added
+- **Sessions persistantes en SQLite (`auth_sessions`) :** option **« Conserver la session active (30 jours) »** sur l'écran de connexion ; les sessions survivent aux redémarrages du conteneur.
+
+### Changed
+- Écran de connexion épuré : suppression des mentions techniques sous le bouton *Se connecter*.
+
+### Fixed
+- **Enrichissement des clients (`SSID & Bande`, `AP`, `Signal`, `Réseau`) :** normalisation des adresses MAC, repli par adresse IP, repli sur `rssi` / canal et journalisation explicite si `stat/sta` renvoie une erreur.
+
 ## [0.6.2] - 2026-12-21
 
 ### Added
@@ -85,7 +96,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le ve
 ### Added
 - Socle backend Rust (`axum`, `tokio`, `reqwest`/`rustls`, `rusqlite` WAL), entonnoir v0.1 et workflows CI/sécurité.
 
-[Unreleased]: https://github.com/boris22100/compagnon/compare/v0.6.2...HEAD
+[Unreleased]: https://github.com/boris22100/compagnon/compare/v0.6.3...HEAD
+[0.6.3]: https://github.com/boris22100/compagnon/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/boris22100/compagnon/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/boris22100/compagnon/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/boris22100/compagnon/compare/v0.5.1...v0.6.0

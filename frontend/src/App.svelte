@@ -125,8 +125,8 @@
     await refreshAll();
   }
 
-  async function handleLogin(username: string, password: string) {
-    const res = await loginUser(username, password);
+  async function handleLogin(username: string, password: string, rememberMe: boolean) {
+    const res = await loginUser(username, password, rememberMe);
     authenticated = true;
     currentUser = res.username ?? username;
     await bootstrapApp();

@@ -114,7 +114,7 @@ async fn main() {
     let unifi = UnifiClient::from_env();
     let notifier = Notifier::from_env();
     let ws_status = Arc::new(Mutex::new(WsStatus::default()));
-    let http_security = HttpSecurityConfig::from_env();
+    let http_security = HttpSecurityConfig::from_env(db.clone());
 
     let poll_interval_secs: u64 = std::env::var("POLL_INTERVAL_SECS")
         .ok()
