@@ -176,10 +176,15 @@ impl Db {
              CREATE TABLE IF NOT EXISTS auth_sessions (
                  token TEXT PRIMARY KEY,
                  username TEXT NOT NULL,
+                 cred_hash TEXT NOT NULL DEFAULT '',
                  expires_at INTEGER NOT NULL
              );",
         )
         .expect("Échec d'initialisation du schéma SQLite");
+        let _ = conn.execute(
+            "ALTER TABLE auth_sessions ADD COLUMN cred_hash TEXT NOT NULL DEFAULT ''",
+            [],
+        );
 
         ensure_column(&conn, "audit_snapshots", "max_tx_retries", "REAL");
         ensure_column(&conn, "audit_snapshots", "avg_signal_dbm", "REAL");
@@ -230,35 +235,71 @@ impl Db {
         .unwrap_or(0)
     }
 
-    pub fn save_session(&self, token: &str, username: &str, expires_at_unix: i64, now_unix: i64) {
+    pub fn save_session(
+        &self,
+        token_hash: &str,
+        username: &str,
+        cred_hash: &str,
+        expires_at_unix: i64,
+        now_unix: i64,
+    ) {
         let conn = self.conn.lock().expect("mutex SQLite verrouillé");
         let _ = conn.execute(
-            "DELETE FROM auth_sessions WHERE expires_at <= ?1",
-            params![now_unix],
+            "DELETE FROM auth_sessions WHERE expires_at <= ?1 OR cred_hash != ?2",
+            params![now_unix, cred_hash],
         );
         let _ = conn.execute(
-            "INSERT OR REPLACE INTO auth_sessions (token, username, expires_at) VALUES (?1, ?2, ?3)",
-            params![token, username, expires_at_unix],
+            "INSERT OR REPLACE INTO auth_sessions (token, username, cred_hash, expires_at) VALUES (?1, ?2, ?3, ?4)",
+            params![token_hash, username, cred_hash, expires_at_unix],
         );
     }
 
-    pub fn get_session_username(&self, token: &str, now_unix: i64) -> Option<String> {
+    pub fn get_session_username(
+        &self,
+        token_hash: &str,
+        cred_hash: &str,
+        now_unix: i64,
+    ) -> Option<String> {
         let conn = self.conn.lock().expect("mutex SQLite verrouillé");
         let _ = conn.execute(
             "DELETE FROM auth_sessions WHERE expires_at <= ?1",
             params![now_unix],
         );
         conn.query_row(
-            "SELECT username FROM auth_sessions WHERE token = ?1 AND expires_at > ?2",
-            params![token, now_unix],
+            "SELECT username FROM auth_sessions WHERE token = ?1 AND cred_hash = ?2 AND expires_at > ?3",
+            params![token_hash, cred_hash, now_unix],
             |r| r.get(0),
         )
         .ok()
     }
 
-    pub fn delete_session(&self, token: &str) {
+    pub fn delete_session(&self, token_hash: &str) {
         let conn = self.conn.lock().expect("mutex SQLite verrouillé");
-        let _ = conn.execute("DELETE FROM auth_sessions WHERE token = ?1", params![token]);
+        let _ = conn.execute(
+            "DELETE FROM auth_sessions WHERE token = ?1",
+            params![token_hash],
+        );
+    }
+
+    pub fn purge_sessions(
+        &self,
+        current_cred_hash: Option<&str>,
+        now_unix: i64,
+        purge_all: bool,
+    ) -> usize {
+        let conn = self.conn.lock().expect("mutex SQLite verrouillé");
+        if purge_all {
+            return conn.execute("DELETE FROM auth_sessions", []).unwrap_or(0);
+        }
+        match current_cred_hash {
+            Some(ch) => conn
+                .execute(
+                    "DELETE FROM auth_sessions WHERE cred_hash != ?1 OR expires_at <= ?2",
+                    params![ch, now_unix],
+                )
+                .unwrap_or(0),
+            None => conn.execute("DELETE FROM auth_sessions", []).unwrap_or(0),
+        }
     }
 
     pub fn count_active_mutes(&self) -> i64 {

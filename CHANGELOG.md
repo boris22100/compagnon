@@ -5,6 +5,19 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le ve
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-21
+
+### Security
+- **TLS UniFi strict par défaut (CWE-295) :** `UNIFI_INSECURE_TLS` passe à `false` par défaut, support d'une CA locale PEM via `UNIFI_CA_CERT` (HTTP + WebSocket WSS) et avertissement explicite au démarrage si `UNIFI_INSECURE_TLS=true`.
+- **Anti brute-force & anti-spoofing (CWE-348) :** verrouillage et rate limiting indexés sur l'IP TCP *peer* ; `X-Forwarded-*` / `X-Real-IP` honorés uniquement si le *peer* correspond à `TRUSTED_PROXIES`.
+- **Sessions HMAC-SHA256 :** les jetons ne sont plus stockés en clair dans SQLite (`auth_sessions`) ; toute rotation de `APP_AUTH_PASSWORD` révoque immédiatement les sessions (purge au démarrage + option `PURGE_SESSIONS_ON_STARTUP=true`).
+- **Anti-DoS mémoire & amplification :** map de lockout bornée (`1000` entrées FIFO), rate limiter par IP (`RATE_LIMIT_RPM`, endpoints lourds plafonnés à `30/min`) et cache court du snapshot UniFi (`SNAPSHOT_CACHE_SECS=15`).
+- **Durcissement HTTP complémentaire :** `LISTEN_IP` / `BIND_IP` honoré par le binaire (`127.0.0.1` par défaut hors Docker) avec avertissement si auth désactivée hors loopback ; `/api/health` réduit à `{"status":"ok"}` (+ `/api/status` authentifié) ; décodeur Base64 remplacé par la crate auditée `base64` ; vérification `Origin`/`Referer` sur les requêtes mutantes ; préfixe de cookie `__Host-` + `Secure` (`COOKIE_SECURE`) ; avertissement si `NOTIFY_*_URL` est en `http://`.
+- **Supply chain :** épinglage par SHA de toutes les GitHub Actions (`ci.yml`, `security.yml`), épinglage par digest `@sha256:...` des images de base dans `Dockerfile` sans `apt-get upgrade -y`, et visibilité Trivy sur les CVE *unfixed*.
+
+### Changed
+- **Documentation :** `README.md` simplifié mettant en avant la disponibilité **FR / EN / ES** et renvoyant vers le **Wiki GitHub** ; mise à jour de `SECURITY.md` et `.env.example`.
+
 ## [0.7.1] - 2026-12-21
 
 ### Fixed
@@ -118,7 +131,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le ve
 ### Added
 - Socle backend Rust (`axum`, `tokio`, `reqwest`/`rustls`, `rusqlite` WAL), entonnoir v0.1 et workflows CI/sécurité.
 
-[Unreleased]: https://github.com/boris22100/compagnon/compare/v0.7.1...HEAD
+[Unreleased]: https://github.com/boris22100/compagnon/compare/v0.7.2...HEAD
+[0.7.2]: https://github.com/boris22100/compagnon/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/boris22100/compagnon/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/boris22100/compagnon/compare/v0.6.4...v0.7.0
 [0.6.4]: https://github.com/boris22100/compagnon/compare/v0.6.3...v0.6.4

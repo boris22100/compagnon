@@ -1,9 +1,12 @@
 [package]
 name = "compagnon"
-version = "0.7.1"
+version = "0.7.2"
 edition = "2021"
 
 [dependencies]
+base64 = "0.22"
+sha2 = "0.10"
+hmac = "0.12"
 axum = "0.8"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 serde = { version = "1", features = ["derive"] }

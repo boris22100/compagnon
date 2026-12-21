@@ -11,7 +11,8 @@ mod security;
 mod unifi;
 mod ws;
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
+use std::path::Path as FsPath;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -34,7 +35,7 @@ use crate::audit::{run_audit, run_audit_lang};
 use crate::blueprint::{compute_blueprint_lang, BlueprintInput, BlueprintPlan};
 use crate::db::Db;
 use crate::export::{normalize_lang, render_markdown_report};
-use crate::http_security::HttpSecurityConfig;
+use crate::http_security::{default_loopback_v4, HttpSecurityConfig};
 use crate::metrics::render_prometheus;
 use crate::notify::Notifier;
 use crate::unifi::{SiteSnapshot, UnifiClient};
@@ -77,6 +78,30 @@ struct CreateMutePayload {
     duration_days: Option<i64>,
 }
 
+fn resolve_listen_ip() -> (IpAddr, bool) {
+    let in_docker = FsPath::new("/.dockerenv").exists();
+    let env_opt = |k: &str| {
+        std::env::var(k)
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
+
+    let raw = if let Some(ip) = env_opt("LISTEN_IP") {
+        ip
+    } else if in_docker {
+        "0.0.0.0".to_string()
+    } else {
+        env_opt("BIND_IP").unwrap_or_else(|| "127.0.0.1".to_string())
+    };
+
+    let ip = raw.parse::<IpAddr>().unwrap_or_else(|_| {
+        warn!("Adresse d'écoute invalide '{}', repli sur 127.0.0.1", raw);
+        default_loopback_v4()
+    });
+    (ip, in_docker)
+}
+
 fn can_track_config_changes(snapshot: &SiteSnapshot) -> bool {
     let v1_ok = snapshot.endpoints_status.devices
         && snapshot.endpoints_status.networks
@@ -89,12 +114,21 @@ fn can_track_config_changes(snapshot: &SiteSnapshot) -> bool {
 async fn main() {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
+    let port: u16 = std::env::var("PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(8080);
+
     if std::env::args().any(|a| a == "--healthcheck") {
-        let port: u16 = std::env::var("PORT")
-            .ok()
-            .and_then(|p| p.parse().ok())
-            .unwrap_or(8080);
-        let url = format!("http://127.0.0.1:{}/api/health", port);
+        let (listen_ip, _) = resolve_listen_ip();
+        let host = if listen_ip.is_unspecified() {
+            "127.0.0.1".to_string()
+        } else if listen_ip.is_ipv6() {
+            format!("[{}]", listen_ip)
+        } else {
+            listen_ip.to_string()
+        };
+        let url = format!("http://{}:{}/api/health", host, port);
         let ok = match reqwest::Client::builder()
             .timeout(Duration::from_secs(3))
             .build()
@@ -115,6 +149,22 @@ async fn main() {
                 .unwrap_or_else(|_| "compagnon=info".into()),
         )
         .init();
+
+    for var in [
+        "NOTIFY_DISCORD_URL",
+        "NOTIFY_NTFY_URL",
+        "NOTIFY_GOTIFY_URL",
+        "NOTIFY_WEBHOOK_URL",
+    ] {
+        if let Ok(val) = std::env::var(var) {
+            if val.trim().to_ascii_lowercase().starts_with("http://") {
+                warn!(
+                    "SÉCURITÉ : {} utilise HTTP en clair. Préfère HTTPS pour protéger les alertes et jetons.",
+                    var
+                );
+            }
+        }
+    }
 
     let db_path = std::env::var("DB_PATH").unwrap_or_else(|_| "/data/compagnon.db".to_string());
     let db = Db::open(&db_path);
@@ -155,8 +205,8 @@ async fn main() {
                 tokio::time::interval(Duration::from_secs(bg_state.poll_interval_secs));
             loop {
                 ticker.tick().await;
-                match bg_state.unifi.fetch_snapshot(None).await {
-                    Ok(snapshot) => {
+                match bg_state.unifi.fetch_snapshot_cached(None, true).await {
+                    Ok((snapshot, _)) => {
                         let bp = bg_state.db.latest_blueprint();
                         let mutes = bg_state.db.active_mutes_map(&snapshot.site_name);
                         let recent_retries = bg_state.db.recent_tx_retries(&snapshot.site_name, 2);
@@ -249,6 +299,7 @@ async fn main() {
         .route("/", get(assets::serve_index))
         .route("/metrics", get(prometheus_metrics))
         .route("/api/health", get(health))
+        .route("/api/status", get(app_status))
         .route("/api/sites", get(list_sites))
         .route("/api/unifi/test", get(test_unifi))
         .route("/api/unifi/snapshot", get(unifi_snapshot))
@@ -270,12 +321,16 @@ async fn main() {
             http_security::security_middleware,
         ));
 
-    let port: u16 = std::env::var("PORT")
-        .ok()
-        .and_then(|p| p.parse().ok())
-        .unwrap_or(8080);
+    let (listen_ip, in_docker) = resolve_listen_ip();
+    let addr = SocketAddr::from((listen_ip, port));
 
-    let addr = SocketAddr::from(([0, 0, 0, 0], port));
+    if !http_security.app_auth_enabled() && (!listen_ip.is_loopback() || in_docker) {
+        warn!(
+            "SÉCURITÉ : authentification désactivée (APP_AUTH_PASSWORD vide) sur {}. Définis APP_AUTH_PASSWORD ou restreins l'accès à un réseau local/reverse proxy authentifié.",
+            addr
+        );
+    }
+
     info!(
         "Compagnon UniFi v{} (lecture seule, mock={}, auth={}, metrics_auth={}) démarré sur http://{}",
         env!("CARGO_PKG_VERSION"),
@@ -306,7 +361,11 @@ async fn prometheus_metrics(State(state): State<AppState>) -> impl IntoResponse 
     )
 }
 
-async fn health(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
+async fn health() -> (StatusCode, Json<Value>) {
+    (StatusCode::OK, Json(json!({ "status": "ok" })))
+}
+
+async fn app_status(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
     let ws = state.ws_status.lock().await.clone();
     (
         StatusCode::OK,
@@ -423,8 +482,12 @@ async fn live_audit(
         );
     }
 
-    match state.unifi.fetch_snapshot(q.site.as_deref()).await {
-        Ok(snapshot) => {
+    match state
+        .unifi
+        .fetch_snapshot_cached(q.site.as_deref(), false)
+        .await
+    {
+        Ok((snapshot, from_cache)) => {
             let lang = normalize_lang(q.lang.as_deref());
             let bp = state.db.latest_blueprint().map(|(inp, _)| {
                 let plan = compute_blueprint_lang(&inp, lang);
@@ -433,9 +496,11 @@ async fn live_audit(
             let mutes = state.db.active_mutes_map(&snapshot.site_name);
             let recent_retries = state.db.recent_tx_retries(&snapshot.site_name, 2);
             let report = run_audit_lang(&snapshot, bp.as_ref(), &mutes, &recent_retries, lang);
-            state
-                .db
-                .save_audit_snapshot(&report, can_track_config_changes(&snapshot));
+            if !from_cache {
+                state
+                    .db
+                    .save_audit_snapshot(&report, can_track_config_changes(&snapshot));
+            }
             (
                 StatusCode::OK,
                 Json(json!({

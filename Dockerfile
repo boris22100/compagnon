@@ -1,5 +1,5 @@
 # Étape 1 : build du frontend Svelte 5 + TypeScript
-FROM node:24-bookworm-slim AS frontend-builder
+FROM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS frontend-builder
 WORKDIR /frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
@@ -7,7 +7,7 @@ COPY frontend/ ./
 RUN npm run check && npm run build
 
 # Étape 2 : compilation des dépendances Rust + binaire (avec frontend embarqué)
-FROM rust:1-bookworm AS builder
+FROM rust:1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d AS builder
 WORKDIR /app
 
 COPY Cargo.toml Cargo.lock ./
@@ -20,9 +20,8 @@ COPY --from=frontend-builder /frontend/dist ./frontend/dist
 RUN touch src/main.rs && cargo build --release --locked
 
 # Étape 3 : runtime léger non-root (aucun Node.js ni curl dans l'image finale)
-FROM debian:bookworm-slim
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
 RUN apt-get update \
-    && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
     && useradd -r -u 10001 -s /usr/sbin/nologin compagnon \

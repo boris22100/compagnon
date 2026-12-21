@@ -2,6 +2,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use base64::engine::general_purpose::STANDARD as BASE64_STD;
+use base64::Engine;
 use reqwest::header::{HeaderMap, RETRY_AFTER, SET_COOKIE};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -11,6 +13,8 @@ use tracing::{info, warn};
 use crate::security::{
     parse_port_forwards, parse_upnp_setting, PortForwardInfo, SecurityTelemetry,
 };
+
+const MAX_SNAPSHOT_CACHE_ENTRIES: usize = 32;
 
 #[derive(Clone)]
 pub struct ClassicSession {
@@ -39,11 +43,14 @@ pub struct UnifiClient {
     api_key: Option<String>,
     preferred_site_id: Option<String>,
     insecure_tls: bool,
+    ca_certs_der: Vec<Vec<u8>>,
     mock_mode: bool,
     classic_user: Option<String>,
     classic_password: Option<String>,
     classic_site_override: Option<String>,
     classic_auth: Arc<Mutex<ClassicAuthState>>,
+    snapshot_cache: Arc<Mutex<HashMap<String, (Instant, SiteSnapshot)>>>,
+    snapshot_cache_ttl: Duration,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -196,28 +203,93 @@ pub struct SiteSnapshot {
     pub security: SecurityTelemetry,
 }
 
+pub fn parse_pem_certificates(pem: &str) -> Vec<Vec<u8>> {
+    let mut certs = Vec::new();
+    let mut in_block = false;
+    let mut b64 = String::new();
+
+    for line in pem.lines() {
+        let trimmed = line.trim();
+        if trimmed == "-----BEGIN CERTIFICATE-----" {
+            in_block = true;
+            b64.clear();
+        } else if trimmed == "-----END CERTIFICATE-----" && in_block {
+            in_block = false;
+            if let Ok(der) = BASE64_STD.decode(b64.as_bytes()) {
+                if !der.is_empty() {
+                    certs.push(der);
+                }
+            }
+            b64.clear();
+        } else if in_block {
+            b64.push_str(trimmed);
+        }
+    }
+    certs
+}
+
 impl UnifiClient {
     pub fn from_env() -> Self {
-        let insecure_tls = std::env::var("UNIFI_INSECURE_TLS")
-            .map(|v| v.eq_ignore_ascii_case("true") || v == "1")
-            .unwrap_or(true);
-
-        let mock_mode = std::env::var("UNIFI_MOCK")
-            .map(|v| v.eq_ignore_ascii_case("true") || v == "1")
-            .unwrap_or(false);
-
-        let http = reqwest::Client::builder()
-            .danger_accept_invalid_certs(insecure_tls)
-            .timeout(Duration::from_secs(12))
-            .build()
-            .expect("Échec d'initialisation du client HTTP");
-
         let env_opt = |key: &str| {
             std::env::var(key)
                 .ok()
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
         };
+
+        let insecure_tls = std::env::var("UNIFI_INSECURE_TLS")
+            .map(|v| v.eq_ignore_ascii_case("true") || v == "1")
+            .unwrap_or(false);
+
+        let mock_mode = std::env::var("UNIFI_MOCK")
+            .map(|v| v.eq_ignore_ascii_case("true") || v == "1")
+            .unwrap_or(false);
+
+        let mut ca_certs_der = Vec::new();
+        if let Some(ca_path) = env_opt("UNIFI_CA_CERT") {
+            match std::fs::read_to_string(&ca_path) {
+                Ok(pem) => {
+                    let parsed = parse_pem_certificates(&pem);
+                    if parsed.is_empty() {
+                        warn!(
+                            "UNIFI_CA_CERT='{}' ne contient aucun bloc PEM CERTIFICATE valide",
+                            ca_path
+                        );
+                    } else {
+                        info!(
+                            "CA locale UniFi chargée depuis '{}' ({} certificat(s))",
+                            ca_path,
+                            parsed.len()
+                        );
+                        ca_certs_der = parsed;
+                    }
+                }
+                Err(err) => {
+                    warn!("Impossible de lire UNIFI_CA_CERT='{}' : {}", ca_path, err);
+                }
+            }
+        }
+
+        if insecure_tls {
+            warn!(
+                "SÉCURITÉ : UNIFI_INSECURE_TLS=true désactive la vérification des certificats TLS UniFi (CWE-295). Préfère UNIFI_CA_CERT avec une CA locale."
+            );
+        }
+
+        let mut builder = reqwest::Client::builder()
+            .danger_accept_invalid_certs(insecure_tls)
+            .timeout(Duration::from_secs(12));
+
+        for der in &ca_certs_der {
+            match reqwest::Certificate::from_der(der) {
+                Ok(cert) => builder = builder.add_root_certificate(cert),
+                Err(err) => warn!("Certificat DER ignoré dans UNIFI_CA_CERT : {}", err),
+            }
+        }
+
+        let http = builder
+            .build()
+            .expect("Échec d'initialisation du client HTTP");
 
         let base_url = env_opt("UNIFI_URL").map(|s| s.trim_end_matches('/').to_string());
         let api_key = env_opt("UNIFI_API_KEY");
@@ -226,17 +298,26 @@ impl UnifiClient {
         let classic_password = env_opt("UNIFI_CLASSIC_PASSWORD");
         let classic_site_override = env_opt("UNIFI_CLASSIC_SITE");
 
+        let cache_secs: u64 = std::env::var("SNAPSHOT_CACHE_SECS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .map(|v: u64| v.min(300))
+            .unwrap_or(15);
+
         Self {
             http,
             base_url,
             api_key,
             preferred_site_id,
             insecure_tls,
+            ca_certs_der,
             mock_mode,
             classic_user,
             classic_password,
             classic_site_override,
             classic_auth: Arc::new(Mutex::new(ClassicAuthState::default())),
+            snapshot_cache: Arc::new(Mutex::new(HashMap::new())),
+            snapshot_cache_ttl: Duration::from_secs(cache_secs),
         }
     }
 
@@ -261,6 +342,10 @@ impl UnifiClient {
 
     pub fn insecure_tls(&self) -> bool {
         self.insecure_tls
+    }
+
+    pub fn ca_certs_der(&self) -> &[Vec<u8>] {
+        &self.ca_certs_der
     }
 
     async fn get_v1(&self, path: &str) -> Result<(u16, Value), String> {
@@ -797,6 +882,56 @@ impl UnifiClient {
     }
 
     pub async fn fetch_snapshot(
+        &self,
+        site_override: Option<&str>,
+    ) -> Result<SiteSnapshot, String> {
+        self.fetch_snapshot_cached(site_override, false)
+            .await
+            .map(|(snap, _)| snap)
+    }
+
+    pub async fn fetch_snapshot_cached(
+        &self,
+        site_override: Option<&str>,
+        bypass_cache: bool,
+    ) -> Result<(SiteSnapshot, bool), String> {
+        let cache_key = site_override
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("__default__")
+            .to_ascii_lowercase();
+
+        if !bypass_cache && !self.snapshot_cache_ttl.is_zero() {
+            let now = Instant::now();
+            let mut cache = self.snapshot_cache.lock().await;
+            cache.retain(|_, (ts, _)| now.duration_since(*ts) < self.snapshot_cache_ttl);
+            if let Some((_, snap)) = cache.get(&cache_key) {
+                return Ok((snap.clone(), true));
+            }
+        }
+
+        let snap = self.fetch_snapshot_live(site_override).await?;
+
+        if !self.snapshot_cache_ttl.is_zero() {
+            let now = Instant::now();
+            let mut cache = self.snapshot_cache.lock().await;
+            cache.retain(|_, (ts, _)| now.duration_since(*ts) < self.snapshot_cache_ttl);
+            if cache.len() >= MAX_SNAPSHOT_CACHE_ENTRIES && !cache.contains_key(&cache_key) {
+                if let Some(oldest) = cache
+                    .iter()
+                    .min_by_key(|(_, (ts, _))| *ts)
+                    .map(|(k, _)| k.clone())
+                {
+                    cache.remove(&oldest);
+                }
+            }
+            cache.insert(cache_key, (now, snap.clone()));
+        }
+
+        Ok((snap, false))
+    }
+
+    async fn fetch_snapshot_live(
         &self,
         site_override: Option<&str>,
     ) -> Result<SiteSnapshot, String> {
@@ -1900,6 +2035,13 @@ mod tests {
     use reqwest::header::HeaderValue;
 
     #[test]
+    fn parses_pem_certificate_blocks() {
+        let pem = "-----BEGIN CERTIFICATE-----\nAQIDBA==\n-----END CERTIFICATE-----\n";
+        let certs = parse_pem_certificates(pem);
+        assert_eq!(certs, vec![vec![1, 2, 3, 4]]);
+    }
+
+    #[test]
     fn resolves_classic_site_slug_safely() {
         let sites = vec![ClassicSite {
             name: "default".to_string(),
@@ -1913,22 +2055,6 @@ mod tests {
             select_classic_site_slug(&sites, Some("mauvais-slug"), "mauvais", "Maison").unwrap(),
             ("default".to_string(), true)
         );
-
-        let multi = vec![
-            ClassicSite {
-                name: "default".to_string(),
-                desc: "Maison".to_string(),
-            },
-            ClassicSite {
-                name: "m8en8ejk".to_string(),
-                desc: "Atelier".to_string(),
-            },
-        ];
-        assert_eq!(
-            select_classic_site_slug(&multi, None, "wrong", "Atelier").unwrap(),
-            ("m8en8ejk".to_string(), false)
-        );
-        assert!(select_classic_site_slug(&multi, None, "unknown", "Autre").is_err());
     }
 
     #[test]

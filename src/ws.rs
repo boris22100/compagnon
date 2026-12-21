@@ -5,7 +5,9 @@ use std::time::{Duration, Instant};
 use futures_util::{SinkExt, StreamExt};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-use rustls::{ClientConfig, DigitallySignedStruct, Error as TlsError, SignatureScheme};
+use rustls::{
+    ClientConfig, DigitallySignedStruct, Error as TlsError, RootCertStore, SignatureScheme,
+};
 use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::Mutex;
@@ -81,16 +83,30 @@ impl ServerCertVerifier for NoCertVerifier {
     }
 }
 
-fn build_ws_connector(insecure_tls: bool) -> Option<Connector> {
-    if !insecure_tls {
+fn build_ws_connector(insecure_tls: bool, ca_certs_der: &[Vec<u8>]) -> Option<Connector> {
+    if !insecure_tls && ca_certs_der.is_empty() {
         return None;
     }
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    if insecure_tls {
+        let cfg = ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .expect("versions TLS invalides")
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(NoCertVerifier))
+            .with_no_client_auth();
+        return Some(Connector::Rustls(Arc::new(cfg)));
+    }
+    let mut roots = RootCertStore::empty();
+    for der in ca_certs_der {
+        if let Err(err) = roots.add(CertificateDer::from(der.clone())) {
+            warn!("Certificat CA WebSocket ignoré : {}", err);
+        }
+    }
     let cfg = ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .expect("versions TLS invalides")
-        .dangerous()
-        .with_custom_certificate_verifier(Arc::new(NoCertVerifier))
+        .with_root_certificates(roots)
         .with_no_client_auth();
     Some(Connector::Rustls(Arc::new(cfg)))
 }
@@ -392,7 +408,7 @@ pub fn spawn_ws_listener(
                 req.headers_mut().insert(COOKIE, cookie_val);
             }
 
-            let connector = build_ws_connector(unifi.insecure_tls());
+            let connector = build_ws_connector(unifi.insecure_tls(), unifi.ca_certs_der());
             match connect_async_tls_with_config(req, None, false, connector).await {
                 Ok((ws_stream, _)) => {
                     let connected_at = Instant::now();

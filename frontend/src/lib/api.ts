@@ -24,7 +24,7 @@ async function getJson<T>(url: string): Promise<T> {
 }
 
 export function fetchHealth(): Promise<HealthResponse> {
-  return getJson<HealthResponse>('/api/health');
+  return getJson<HealthResponse>('/api/status');
 }
 
 export async function fetchSites(): Promise<{
