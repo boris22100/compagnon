@@ -49,67 +49,189 @@ jobs:
       - name: Run tests
         run: cargo test --locked --verbose
 
-  docker:
-    name: Docker build, Trivy scan & GHCR publish
-    runs-on: ubuntu-latest
+  docker-build:
+    name: Docker build, Trivy & SBOM (${{ matrix.arch }})
     needs: build-and-test
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            arch: amd64
+            runner: ubuntu-latest
+          - platform: linux/arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v7
 
       - uses: docker/setup-buildx-action@v4
 
-      - name: Build image
+      - name: Build local image for security gate
         uses: docker/build-push-action@v7
         with:
           context: .
+          platforms: ${{ matrix.platform }}
           load: true
-          tags: unifi-compagnon:ci
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          tags: unifi-compagnon:ci-${{ matrix.arch }}
+          cache-from: type=gha,scope=build-${{ matrix.arch }}
+          cache-to: type=gha,scope=build-${{ matrix.arch }},mode=max
+          provenance: false
+          sbom: false
 
-      - name: Trivy container image scan
+      - name: Trivy vulnerability gate (CRITICAL, HIGH)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          image-ref: unifi-compagnon:ci
+          image-ref: unifi-compagnon:ci-${{ matrix.arch }}
           format: table
           exit-code: "1"
           ignore-unfixed: true
           severity: CRITICAL,HIGH
 
-      - name: Publish scanned image to GHCR
+      - name: Generate SPDX SBOM
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: unifi-compagnon:ci-${{ matrix.arch }}
+          format: spdx-json
+          output: sbom-${{ matrix.arch }}.spdx.json
+          skip-setup-trivy: true
+
+      - name: Login to GHCR
+        if: github.event_name == 'push'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push verified image by digest (OCI SBOM + Provenance)
+        id: push
+        if: github.event_name == 'push'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          cache-from: type=gha,scope=build-${{ matrix.arch }}
+          provenance: mode=max
+          sbom: true
+          outputs: type=image,name=ghcr.io/boris22100/compagnon,push-by-digest=true,name-canonical=true,push=true
+
+      - name: Attest SPDX SBOM (${{ matrix.arch }})
+        if: github.event_name == 'push'
+        uses: actions/attest-sbom@v4
+        with:
+          subject-name: ghcr.io/boris22100/compagnon
+          subject-digest: ${{ steps.push.outputs.digest }}
+          sbom-path: sbom-${{ matrix.arch }}.spdx.json
+          push-to-registry: true
+
+      - name: Export digest file
         if: github.event_name == 'push'
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          IMAGE: ghcr.io/boris22100/compagnon
+          DIGEST: ${{ steps.push.outputs.digest }}
         run: |
-          echo "$GITHUB_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          mkdir -p /tmp/digests
+          touch "/tmp/digests/${DIGEST#sha256:}"
+
+      - name: Upload digest artifact
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v7
+        with:
+          name: digest-${{ matrix.arch }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Upload SBOM artifact
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v7
+        with:
+          name: sbom-${{ matrix.arch }}
+          path: sbom-${{ matrix.arch }}.spdx.json
+          if-no-files-found: error
+          retention-days: 7
+
+  docker-merge:
+    name: Merge multi-arch manifest & attest provenance
+    needs: docker-build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: digest-*
+          path: /tmp/digests
+          merge-multiple: true
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create multi-arch manifest index
+        id: merge
+        run: |
+          IMAGE="ghcr.io/boris22100/compagnon"
           SHORT_SHA="${GITHUB_SHA::7}"
+          TAG_ARGS=()
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
-            docker tag unifi-compagnon:ci "${IMAGE}:${GITHUB_REF_NAME}"
-            docker push "${IMAGE}:${GITHUB_REF_NAME}"
+            PRIMARY_TAG="${GITHUB_REF_NAME}"
+            TAG_ARGS+=(-t "${IMAGE}:${GITHUB_REF_NAME}")
             if [[ "${GITHUB_REF_NAME}" != *-* ]]; then
-              docker tag unifi-compagnon:ci "${IMAGE}:latest"
-              docker push "${IMAGE}:latest"
+              TAG_ARGS+=(-t "${IMAGE}:latest")
             fi
           else
-            docker tag unifi-compagnon:ci "${IMAGE}:latest"
-            docker tag unifi-compagnon:ci "${IMAGE}:sha-${SHORT_SHA}"
-            docker push "${IMAGE}:latest"
-            docker push "${IMAGE}:sha-${SHORT_SHA}"
+            PRIMARY_TAG="sha-${SHORT_SHA}"
+            TAG_ARGS+=(-t "${IMAGE}:latest" -t "${IMAGE}:sha-${SHORT_SHA}")
           fi
+
+          DIGEST_ARGS=()
+          for f in /tmp/digests/*; do
+            DIGEST_ARGS+=("${IMAGE}@sha256:$(basename "$f")")
+          done
+
+          docker buildx imagetools create "${TAG_ARGS[@]}" "${DIGEST_ARGS[@]}"
+          INDEX_DIGEST=$(docker buildx imagetools inspect "${IMAGE}:${PRIMARY_TAG}" --format '{{json .Manifest.Digest}}' | tr -d '"')
+          echo "Multi-arch index digest: ${INDEX_DIGEST}"
+          [[ "${INDEX_DIGEST}" == sha256:* ]]
+          echo "digest=${INDEX_DIGEST}" >> "$GITHUB_OUTPUT"
+
+      - name: Attest multi-arch image provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-name: ghcr.io/boris22100/compagnon
+          subject-digest: ${{ steps.merge.outputs.digest }}
+          push-to-registry: true
 
   release:
     name: Publish GitHub Release
     runs-on: ubuntu-latest
-    needs: docker
+    needs: docker-merge
     if: github.event_name == 'push' && github.ref_type == 'tag'
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: sbom-*
+          path: /tmp/sboms
+          merge-multiple: true
 
       - name: Extract notes from CHANGELOG.md
         run: |
@@ -125,13 +247,14 @@ jobs:
           fi
           {
             echo ""
-            echo "### Image Docker (GHCR)"
+            echo "### Image Docker multi-arch (amd64 / arm64) & vérification"
             echo "~~~bash"
             echo "docker pull ghcr.io/boris22100/compagnon:${TAG}"
+            echo "gh attestation verify oci://ghcr.io/boris22100/compagnon:${TAG} --owner boris22100"
             echo "~~~"
           } >> release_notes.md
 
-      - name: Create or update GitHub Release (latest)
+      - name: Create or update GitHub Release (latest + SBOM assets)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -145,3 +268,4 @@ jobs:
           else
             gh release create "${TAG}" --title "${TAG}" --notes-file release_notes.md ${LATEST_FLAG}
           fi
+          gh release upload "${TAG}" /tmp/sboms/*.spdx.json --clobber

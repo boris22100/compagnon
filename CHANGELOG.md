@@ -5,6 +5,14 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le ve
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-21
+
+### Added
+- **Durcissement HTTP (`src/http_security.rs`) :** ajout systématique des en-têtes `Content-Security-Policy`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy` et `Cache-Control: no-store` sur l'API et `/metrics`.
+- **Authentification optionnelle en temps constant :** protection HTTP Basic sur l'UI/API via `APP_AUTH_USER` / `APP_AUTH_PASSWORD` et protection Bearer dédiée sur `/metrics` via `METRICS_TOKEN` (`/api/health` conservé libre pour le `HEALTHCHECK` Docker).
+- **Distribution Docker multi-arch (`linux/amd64` + `linux/arm64`) :** builds natifs sur runners GitHub dédiés, scan Trivy bloquant par architecture avant publication, index OCI fusionné.
+- **Supply chain & SBOM :** génération de SBOM SPDX (`sbom-amd64.spdx.json`, `sbom-arm64.spdx.json`) attachés aux GitHub Releases et attestations cryptographiques Sigstore (`actions/attest-sbom` + `actions/attest-build-provenance` + attestations BuildKit OCI).
+
 ## [0.6.0] - 2026-12-21
 
 ### Added
@@ -67,7 +75,8 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le ve
 ### Added
 - Socle backend Rust (`axum`, `tokio`, `reqwest`/`rustls`, `rusqlite` WAL), entonnoir v0.1 et workflows CI/sécurité.
 
-[Unreleased]: https://github.com/boris22100/compagnon/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/boris22100/compagnon/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/boris22100/compagnon/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/boris22100/compagnon/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/boris22100/compagnon/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/boris22100/compagnon/compare/v0.4.1...v0.5.0

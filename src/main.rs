@@ -4,6 +4,7 @@ mod audit;
 mod blueprint;
 mod db;
 mod export;
+mod http_security;
 mod metrics;
 mod notify;
 mod security;
@@ -18,6 +19,7 @@ use axum::{
     extract::{Path, Query, State},
     http::header::{CONTENT_DISPOSITION, CONTENT_TYPE},
     http::StatusCode,
+    middleware,
     response::IntoResponse,
     routing::{delete, get, post},
     Json, Router,
@@ -32,6 +34,7 @@ use crate::audit::run_audit;
 use crate::blueprint::{compute_blueprint, BlueprintInput, BlueprintPlan};
 use crate::db::Db;
 use crate::export::render_markdown_report;
+use crate::http_security::HttpSecurityConfig;
 use crate::metrics::render_prometheus;
 use crate::notify::Notifier;
 use crate::unifi::{SiteSnapshot, UnifiClient};
@@ -43,6 +46,7 @@ struct AppState {
     unifi: UnifiClient,
     notifier: Notifier,
     ws_status: Arc<Mutex<WsStatus>>,
+    http_security: HttpSecurityConfig,
     poll_interval_secs: u64,
 }
 
@@ -110,6 +114,7 @@ async fn main() {
     let unifi = UnifiClient::from_env();
     let notifier = Notifier::from_env();
     let ws_status = Arc::new(Mutex::new(WsStatus::default()));
+    let http_security = HttpSecurityConfig::from_env();
 
     let poll_interval_secs: u64 = std::env::var("POLL_INTERVAL_SECS")
         .ok()
@@ -122,6 +127,7 @@ async fn main() {
         unifi: unifi.clone(),
         notifier: notifier.clone(),
         ws_status: ws_status.clone(),
+        http_security: http_security.clone(),
         poll_interval_secs,
     };
 
@@ -244,7 +250,11 @@ async fn main() {
         .route("/api/blueprint", post(create_blueprint))
         .route("/api/blueprint/latest", get(latest_blueprint))
         .fallback(assets::serve_spa)
-        .with_state(state);
+        .with_state(state)
+        .layer(middleware::from_fn_with_state(
+            http_security.clone(),
+            http_security::security_middleware,
+        ));
 
     let port: u16 = std::env::var("PORT")
         .ok()
@@ -253,9 +263,11 @@ async fn main() {
 
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     info!(
-        "Compagnon UniFi v{} (lecture seule, mock={}) démarré sur http://{}",
+        "Compagnon UniFi v{} (lecture seule, mock={}, auth={}, metrics_auth={}) démarré sur http://{}",
         env!("CARGO_PKG_VERSION"),
         is_mock,
+        http_security.app_auth_enabled(),
+        http_security.metrics_auth_enabled(),
         addr
     );
 
@@ -295,7 +307,9 @@ async fn health(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
             "saved_snapshots": state.db.count_snapshots(),
             "detected_config_changes": state.db.count_config_changes(),
             "realtime_events": state.db.count_events(None),
-            "active_mutes": state.db.count_active_mutes()
+            "active_mutes": state.db.count_active_mutes(),
+            "auth_enabled": state.http_security.app_auth_enabled(),
+            "metrics_auth_enabled": state.http_security.metrics_auth_enabled()
         })),
     )
 }

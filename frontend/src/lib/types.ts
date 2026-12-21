@@ -38,6 +38,8 @@ export interface HealthResponse {
   detected_config_changes: number;
   realtime_events: number;
   active_mutes: number;
+  auth_enabled: boolean;
+  metrics_auth_enabled: boolean;
 }
 
 export interface DeviceInfo {

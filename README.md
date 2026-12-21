@@ -79,6 +79,9 @@ docker compose pull && docker compose up -d
 | `NOTIFY_GOTIFY_TOKEN` | *(vide)* | Token d'application Gotify |
 | `NOTIFY_WEBHOOK_URL` | *(vide)* | Webhook JSON générique (compatible Mattermost/Slack/Rocket.Chat via `text`, auto-détection Discord) |
 | `NOTIFY_INSECURE_TLS` | `false` | Autorise un certificat auto-signé sur les webhooks locaux |
+| `APP_AUTH_USER` | `admin` | Utilisateur HTTP Basic (actif si `APP_AUTH_PASSWORD` est défini) |
+| `APP_AUTH_PASSWORD` | *(vide)* | Active l'authentification HTTP Basic sur l'UI et l'API (`/api/health` reste libre) |
+| `METRICS_TOKEN` | *(vide)* | Jeton Bearer requis sur `GET /metrics` (`Authorization: Bearer <token>`) |
 | `RUST_LOG` | `compagnon=info` | Niveau de logs (`info`, `debug`, `warn`) |
 
 ## Endpoints HTTP
@@ -102,6 +105,14 @@ docker compose pull && docker compose up -d
 | `GET /api/history` | 30 derniers snapshots SQLite (`?site=...`) |
 | `POST /api/blueprint` | Calcul et persistance du plan cible v2 |
 | `GET /api/blueprint/latest` | Dernier plan cible enregistré |
+
+## Multi-architecture & vérification d'intégrité
+
+L'image GHCR est publiée en multi-architecture (**`linux/amd64`** et **`linux/arm64`** pour Raspberry Pi / NAS ARM) avec SBOM SPDX et attestations SLSA signées :
+
+~~~bash
+gh attestation verify oci://ghcr.io/boris22100/compagnon:latest --owner boris22100
+~~~
 
 ## Licence
 
